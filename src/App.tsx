@@ -5,6 +5,7 @@ import {
   ChatMessage,
   ChatMode,
   Conversation,
+  DeepResearchEngine,
   ReportFormat,
   ReportFormatChoice,
   ResearchReportData,
@@ -52,6 +53,9 @@ export function App() {
 
   const [mode, setMode] = useState<ChatMode>('chat');
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(settings.thinkingLevel);
+  const [deepResearchEngine, setDeepResearchEngine] = useState<DeepResearchEngine>(
+    settings.deepResearchEngine || 'hydrogen-fast'
+  );
   const [academicDeepResearch, setAcademicDeepResearch] = useState(false);
   const [reportFormatChoice, setReportFormatChoice] = useState<ReportFormatChoice>(
     settings.defaultReportFormat
@@ -97,6 +101,7 @@ export function App() {
   const handleSaveSettings = (next: ApiSettings) => {
     setSettings(next);
     setThinkingLevel(next.thinkingLevel);
+    setDeepResearchEngine(next.deepResearchEngine);
     setReportFormatChoice(next.defaultReportFormat);
     saveSettings(next);
   };
@@ -237,6 +242,7 @@ export function App() {
           academicFocus: academicDeepResearch,
           attachments: promptAttachments,
           settings,
+          engine: deepResearchEngine,
           useServerProxy: useServerGeminiProxy,
           useServerTavilyProxy,
           signal: controller.signal,
@@ -245,6 +251,12 @@ export function App() {
               ...m,
               researchProgress: progress,
               citations: progress.discoveredSources,
+            }));
+          },
+          onDraftChunk: (markdownSoFar) => {
+            updateAssistantMessage(convId, botMsgId, (m) => ({
+              ...m,
+              content: markdownSoFar,
             }));
           },
         });
@@ -498,6 +510,8 @@ export function App() {
           onThinkingLevelChange={setThinkingLevel}
           academicDeepResearch={academicDeepResearch}
           onToggleAcademicDeepResearch={() => setAcademicDeepResearch((v) => !v)}
+          deepResearchEngine={deepResearchEngine}
+          onDeepResearchEngineChange={setDeepResearchEngine}
           reportFormatChoice={reportFormatChoice}
           onReportFormatChoiceChange={setReportFormatChoice}
           attachments={attachments}

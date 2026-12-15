@@ -575,3 +575,123 @@ export async function generateGeminiContent(opts: {
   const citations = extractCitationsFromCandidate(candidate);
   return { text, citations };
 }
+
+/**
+ * Tool-free streaming text synthesis helper used by Deep Research Stage 3
+ * to stream long reports live and avoid serverless function idle timeouts.
+ */
+export async function streamGeminiText(opts: {
+  apiKey: string;
+  useServerProxy?: boolean;
+  model: string;
+  thinkingLevel: ThinkingLevel;
+  prompt: string;
+  systemInstruction?: string;
+  signal?: AbortSignal;
+  onTextChunk?: (delta: string) => void;
+}): Promise<string> {
+  const {
+    apiKey,
+    useServerProxy = false,
+    model,
+    thinkingLevel,
+    prompt,
+    systemInstruction,
+    signal,
+    onTextChunk,
+  } = opts;
+
+  const body = buildGeminiRequestBody({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    thinkingLevel,
+    includeThoughts: false,
+    mode: 'chat',
+    systemInstruction,
+    disableTools: true,
+  });
+
+  const response = useServerProxy
+    ? await fetch('/api/proxy', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'gemini-stream',
+          model,
+          payload: body,
+        }),
+        signal,
+      })
+    : await fetch(
+        `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify(body),
+          signal,
+        }
+      );
+
+  if (useServerProxy && response.status === 401) {
+    throw new AuthExpiredError();
+  }
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => response.statusText);
+    throw new Error(`Gemini API Error (${response.status}): ${errText}`);
+  }
+
+  if (!response.body) {
+    throw new Error('Streaming response body unavailable in this browser.');
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let lineBuffer = '';
+  let fullText = '';
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line.startsWith('data:')) return;
+    const jsonStr = line.slice(5).trim();
+    if (!jsonStr || jsonStr === '[DONE]') return;
+
+    let parsed: RawGeminiChunk;
+    try {
+      parsed = JSON.parse(jsonStr) as RawGeminiChunk;
+    } catch {
+      return;
+    }
+
+    if (parsed.error?.message) {
+      throw new Error(parsed.error.message);
+    }
+
+    const parts = parsed.candidates?.[0]?.content?.parts || [];
+    for (const part of parts) {
+      if (!part.thought && typeof part.text === 'string' && part.text.length > 0) {
+        fullText += part.text;
+        onTextChunk?.(part.text);
+      }
+    }
+  };
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    lineBuffer += decoder.decode(value, { stream: true });
+    const lines = lineBuffer.split(/\r?\n/);
+    lineBuffer = lines.pop() ?? '';
+    for (const l of lines) {
+      processLine(l);
+    }
+  }
+  if (lineBuffer.trim()) {
+    processLine(lineBuffer);
+  }
+
+  return fullText;
+}

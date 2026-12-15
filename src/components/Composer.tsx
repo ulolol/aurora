@@ -14,6 +14,7 @@ import {
 import {
   Attachment,
   ChatMode,
+  DeepResearchEngine,
   ReportFormatChoice,
   ThinkingLevel,
 } from '../types/aurora';
@@ -40,6 +41,8 @@ interface ComposerProps {
   onThinkingLevelChange: (level: ThinkingLevel) => void;
   academicDeepResearch: boolean;
   onToggleAcademicDeepResearch: () => void;
+  deepResearchEngine: DeepResearchEngine;
+  onDeepResearchEngineChange: (engine: DeepResearchEngine) => void;
   reportFormatChoice: ReportFormatChoice;
   onReportFormatChoiceChange: (choice: ReportFormatChoice) => void;
   attachments: Attachment[];
@@ -61,6 +64,8 @@ export const Composer: React.FC<ComposerProps> = ({
   onThinkingLevelChange,
   academicDeepResearch,
   onToggleAcademicDeepResearch,
+  deepResearchEngine,
+  onDeepResearchEngineChange,
   reportFormatChoice,
   onReportFormatChoiceChange,
   attachments,
@@ -286,6 +291,19 @@ export const Composer: React.FC<ComposerProps> = ({
               </select>
             ) : (
               <>
+                <select
+                  className="composer-select"
+                  value={deepResearchEngine}
+                  onChange={(e) =>
+                    onDeepResearchEngineChange(e.target.value as DeepResearchEngine)
+                  }
+                  title="Choose Deep Research execution engine"
+                  disabled={isBusy}
+                >
+                  <option value="hydrogen-fast">Engine: Fast Parallel (~45s)</option>
+                  <option value="gemini-agent">Engine: Gemini Agent (2–6m)</option>
+                </select>
+
                 <select
                   className="composer-select"
                   value={reportFormatChoice}

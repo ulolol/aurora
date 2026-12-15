@@ -3,6 +3,7 @@ import { KeyRound, Lock, RotateCcw, ShieldCheck, Trash2, Upload, X } from 'lucid
 import {
   ApiSettings,
   DeepResearchAgentId,
+  DeepResearchEngine,
   ReportFormatChoice,
   ReportTheme,
   ThinkingLevel,
@@ -36,6 +37,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   // Non-secret preferences only; existing keys are never copied into editable/viewable inputs.
   const [model, setModel] = useState(settings.model);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(settings.thinkingLevel);
+  const [deepResearchEngine, setDeepResearchEngine] = useState<DeepResearchEngine>(
+    settings.deepResearchEngine || 'hydrogen-fast'
+  );
   const [deepResearchAgent, setDeepResearchAgent] = useState<DeepResearchAgentId>(
     settings.deepResearchAgent
   );
@@ -116,6 +120,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       rememberKeys: false,
       model: model.trim() || 'gemini-4-hydrogen',
       thinkingLevel,
+      deepResearchEngine,
       deepResearchAgent,
       defaultReportFormat,
       defaultReportTheme,
@@ -143,6 +148,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       tavilyKey: finalTavilyKey,
       model: model.trim() || 'gemini-4-hydrogen',
       thinkingLevel,
+      deepResearchEngine,
       deepResearchAgent,
       defaultReportFormat,
       defaultReportTheme,
@@ -473,10 +479,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         </div>
 
+        <div className="field-group">
+          <label className="field-label" htmlFor="drEngineSelect">
+            Default Deep Research Engine
+          </label>
+          <select
+            id="drEngineSelect"
+            className="field-select"
+            value={deepResearchEngine}
+            onChange={(e) => setDeepResearchEngine(e.target.value as DeepResearchEngine)}
+          >
+            <option value="hydrogen-fast">
+              Fast Parallel (Gemini 4 Hydrogen — ~45s, live sources)
+            </option>
+            <option value="gemini-agent">
+              Gemini Deep Research Agent (2–6 min autonomous crawl)
+            </option>
+          </select>
+        </div>
+
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <div className="field-group">
             <label className="field-label" htmlFor="drAgentSelect">
-              Deep Research Agent
+              Deep Research Agent Model
             </label>
             <select
               id="drAgentSelect"

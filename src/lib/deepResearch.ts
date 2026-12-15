@@ -2,6 +2,7 @@ import {
   ApiSettings,
   Attachment,
   Citation,
+  DeepResearchEngine,
   ReportChart,
   ReportKpi,
   ReportSection,
@@ -15,34 +16,51 @@ import {
   GEMINI_API_BASE,
   generateGeminiContent,
   mergeCitations,
+  streamGeminiText,
 } from './gemini';
 import { AuthExpiredError } from './auth';
 import { extractDomain } from './storage';
 import { ACADEMIC_DOMAINS, tavilySearch } from './tavily';
 
-interface InteractionStep {
-  type?: string;
-  role?: string;
-  content?: Array<{
-    type?: string;
-    text?: string;
-    annotations?: Array<{
-      url?: string;
-      title?: string;
-      file_citation?: { uri?: string };
-      web_citation?: { uri?: string; title?: string };
-    }>;
-  }>;
+export interface InteractionAnnotation {
+  url?: string;
+  uri?: string;
+  title?: string;
+  file_citation?: { uri?: string; title?: string };
+  web_citation?: { uri?: string; url?: string; title?: string };
 }
 
-interface InteractionResource {
+export interface InteractionContentPart {
+  type?: string;
+  text?: string;
+  summary?: Array<{ text?: string }>;
+  annotations?: InteractionAnnotation[];
+  result?: Array<{ url?: string; title?: string }>;
+}
+
+export interface InteractionOutput {
+  type?: string;
+  role?: string;
+  text?: string;
+  annotations?: InteractionAnnotation[];
+  content?: InteractionContentPart[];
+  summary?: Array<{ text?: string }>;
+}
+
+export interface InteractionStep {
+  type?: string;
+  role?: string;
+  content?: InteractionContentPart[];
+}
+
+export interface InteractionResource {
   id?: string;
   status?: string;
   steps?: InteractionStep[];
-  outputs?: Array<{
-    text?: string;
-    annotations?: Array<{ url?: string; title?: string }>;
-  }>;
+  outputs?: InteractionOutput[];
+  groundingMetadata?: {
+    groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
+  };
   error?: { code?: number; message?: string };
 }
 
@@ -64,12 +82,39 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-function extractInteractionCitations(resource: InteractionResource): Citation[] {
+function createTimeoutSignal(parentSignal: AbortSignal | undefined, timeoutMs: number): {
+  signal: AbortSignal;
+  cleanup: () => void;
+} {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error('Sub-query timed out')), timeoutMs);
+
+  const onParentAbort = () => {
+    controller.abort(parentSignal?.reason);
+  };
+  if (parentSignal) {
+    if (parentSignal.aborted) {
+      controller.abort(parentSignal.reason);
+    } else {
+      parentSignal.addEventListener('abort', onParentAbort, { once: true });
+    }
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onParentAbort);
+    },
+  };
+}
+
+export function extractInteractionCitations(resource: InteractionResource): Citation[] {
   const citations: Citation[] = [];
   const seen = new Set<string>();
 
   const pushUrl = (url?: string, title?: string) => {
-    if (!url || seen.has(url)) return;
+    if (!url || !/^https?:\/\//i.test(url) || seen.has(url)) return;
     seen.add(url);
     citations.push({
       url,
@@ -78,33 +123,62 @@ function extractInteractionCitations(resource: InteractionResource): Citation[] 
     });
   };
 
-  for (const step of resource.steps || []) {
-    for (const c of step.content || []) {
-      for (const ann of c.annotations || []) {
-        pushUrl(
-          ann.url || ann.web_citation?.uri || ann.file_citation?.uri,
-          ann.title || ann.web_citation?.title
-        );
+  const inspectAnnotations = (anns?: InteractionAnnotation[]) => {
+    for (const ann of anns || []) {
+      pushUrl(
+        ann.url || ann.uri || ann.web_citation?.uri || ann.web_citation?.url || ann.file_citation?.uri,
+        ann.title || ann.web_citation?.title || ann.file_citation?.title
+      );
+    }
+  };
+
+  const inspectContentParts = (parts?: InteractionContentPart[]) => {
+    for (const c of parts || []) {
+      inspectAnnotations(c.annotations);
+      if (Array.isArray(c.result)) {
+        for (const r of c.result) {
+          pushUrl(r.url, r.title);
+        }
       }
     }
-  }
+  };
 
   for (const out of resource.outputs || []) {
-    for (const ann of out.annotations || []) {
-      pushUrl(ann.url, ann.title);
-    }
+    inspectAnnotations(out.annotations);
+    inspectContentParts(out.content);
+  }
+
+  for (const step of resource.steps || []) {
+    inspectContentParts(step.content);
+  }
+
+  for (const chunk of resource.groundingMetadata?.groundingChunks || []) {
+    pushUrl(chunk.web?.uri, chunk.web?.title);
   }
 
   return citations;
 }
 
-function extractInteractionReportText(resource: InteractionResource): string {
-  if (resource.outputs && resource.outputs.length > 0) {
-    const outText = resource.outputs
-      .map((o) => o.text || '')
-      .filter(Boolean)
-      .join('\n\n');
-    if (outText.trim()) return outText;
+export function extractInteractionReportText(resource: InteractionResource): string {
+  const chunks: string[] = [];
+
+  for (const out of resource.outputs || []) {
+    if (out.type === 'thought') continue;
+    if (typeof out.text === 'string' && out.text.trim()) {
+      chunks.push(out.text.trim());
+    }
+    if (Array.isArray(out.content)) {
+      for (const c of out.content) {
+        if (c.type === 'thought') continue;
+        if (typeof c.text === 'string' && c.text.trim()) {
+          chunks.push(c.text.trim());
+        }
+      }
+    }
+  }
+
+  if (chunks.length > 0) {
+    return chunks.join('\n\n');
   }
 
   const steps = resource.steps || [];
@@ -112,13 +186,50 @@ function extractInteractionReportText(resource: InteractionResource): string {
     const s = steps[i];
     if (s.type === 'thought') continue;
     const text = (s.content || [])
+      .filter((c) => c.type !== 'thought')
       .map((c) => c.text || '')
       .filter(Boolean)
       .join('\n\n');
-    if (text.trim()) return text;
+    if (text.trim()) return text.trim();
   }
 
   return '';
+}
+
+function extractInteractionThoughts(resource: InteractionResource): string[] {
+  const notes: string[] = [];
+
+  for (const out of resource.outputs || []) {
+    if (out.type === 'thought') {
+      if (typeof out.text === 'string' && out.text.trim()) {
+        notes.push(out.text.trim());
+      }
+      for (const s of out.summary || []) {
+        if (s.text?.trim()) notes.push(s.text.trim());
+      }
+    }
+    for (const c of out.content || []) {
+      if (c.type === 'thought') {
+        if (typeof c.text === 'string' && c.text.trim()) notes.push(c.text.trim());
+        for (const s of c.summary || []) {
+          if (s.text?.trim()) notes.push(s.text.trim());
+        }
+      }
+    }
+  }
+
+  for (const step of resource.steps || []) {
+    if (step.type === 'thought' || step.type === 'tool_call') {
+      const snippet = (step.content || [])
+        .map((c) => c.text || '')
+        .join(' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (snippet) notes.push(snippet);
+    }
+  }
+
+  return notes.slice(-6).map((n) => (n.length > 140 ? `${n.slice(0, 137)}...` : n));
 }
 
 function extractUrlsFromMarkdown(markdown: string): Citation[] {
@@ -166,6 +277,8 @@ function safeParseJson<T>(raw: string): T | null {
 
 /**
  * Runs native Gemini Deep Research via the Interactions API (`background=true`).
+ * Note: Creation errors fall back immediately to `hydrogen-fast`; polling timeouts
+ * report clearly instead of restarting a multi-minute run from scratch.
  */
 async function runNativeInteractionsResearch(opts: {
   query: string;
@@ -173,9 +286,11 @@ async function runNativeInteractionsResearch(opts: {
   attachments: Attachment[];
   settings: ApiSettings;
   useServerProxy: boolean;
+  useServerTavilyProxy: boolean;
   startTime: number;
   signal?: AbortSignal;
   onProgress: (progress: ResearchProgress) => void;
+  onDraftChunk?: (markdownSoFar: string) => void;
 }): Promise<{ markdown: string; citations: Citation[]; engineLabel: string }> {
   const {
     query,
@@ -183,9 +298,11 @@ async function runNativeInteractionsResearch(opts: {
     attachments,
     settings,
     useServerProxy,
+    useServerTavilyProxy,
     startTime,
     signal,
     onProgress,
+    onDraftChunk,
   } = opts;
 
   const attachmentHint =
@@ -197,21 +314,19 @@ async function runNativeInteractionsResearch(opts: {
     ? `${query}${attachmentHint}\n\nFocus deeply on peer-reviewed research, preprints, benchmarks, and authoritative academic sources (${ACADEMIC_DOMAINS.slice(0, 10).join(', ')}). Include concrete quantitative metrics, dates, comparisons, and full inline citations.`
     : `${query}${attachmentHint}\n\nConduct an exhaustive multi-source investigation. Include concrete quantitative metrics, comparative figures, timeline milestones, and verified citations so the findings can be visualized with charts and tables.`;
 
-  const steps: ResearchStep[] = [
-    {
-      id: 'init',
-      label: `Launching ${settings.deepResearchAgent}`,
-      detail: 'Submitting autonomous background research job',
-      status: 'running',
-    },
-  ];
+  const initStep: ResearchStep = {
+    id: 'init',
+    label: `Launching ${settings.deepResearchAgent}`,
+    detail: 'Submitting autonomous background research job',
+    status: 'running',
+  };
 
   onProgress({
     engine: 'interactions',
     phase: 'planning',
     elapsedMs: Date.now() - startTime,
     statusText: 'Starting Gemini Deep Research Agent...',
-    steps: [...steps],
+    steps: [initStep],
     discoveredSources: [],
   });
 
@@ -219,49 +334,132 @@ async function runNativeInteractionsResearch(opts: {
     agent: settings.deepResearchAgent,
     input: enrichedPrompt,
     background: true,
+    agent_config: {
+      type: 'deep-research',
+      thinking_summaries: 'auto',
+      visualization: 'auto',
+      collaborative_planning: false,
+    },
   };
 
-  const createRes = useServerProxy
-    ? await fetch('/api/proxy', {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'interactions-create',
-          payload: interactionPayload,
-        }),
-        signal,
-      })
-    : await fetch(`${GEMINI_API_BASE}/interactions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': settings.geminiKey,
-        },
-        body: JSON.stringify(interactionPayload),
-        signal,
+  let created: InteractionResource;
+  try {
+    const createRes = useServerProxy
+      ? await fetch('/api/proxy', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'interactions-create',
+            payload: interactionPayload,
+          }),
+          signal,
+        })
+      : await fetch(`${GEMINI_API_BASE}/interactions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': settings.geminiKey,
+          },
+          body: JSON.stringify(interactionPayload),
+          signal,
+        });
+
+    if (useServerProxy && createRes.status === 401) {
+      throw new AuthExpiredError();
+    }
+
+    if (!createRes.ok) {
+      const errText = await createRes.text().catch(() => createRes.statusText);
+      throw new Error(`Interactions API ${createRes.status}: ${errText}`);
+    }
+
+    created = (await createRes.json()) as InteractionResource;
+    if (!created.id) {
+      throw new Error('Interactions API returned no interaction ID.');
+    }
+  } catch (err) {
+    if (err instanceof AuthExpiredError || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw err;
+    }
+    const reason =
+      err instanceof Error ? err.message.slice(0, 120) : 'Interactions endpoint unavailable';
+    return runHydrogenResearchPipeline({
+      query,
+      academicFocus,
+      attachments,
+      settings,
+      useServerProxy,
+      useServerTavilyProxy,
+      startTime,
+      fallbackReason: reason,
+      signal,
+      onProgress,
+      onDraftChunk,
+    });
+  }
+
+  initStep.status = 'done';
+  let discoveredSources: Citation[] = extractInteractionCitations(created);
+
+  const checkCompletion = (interaction: InteractionResource) => {
+    const foundCitations = extractInteractionCitations(interaction);
+    if (foundCitations.length > 0) {
+      discoveredSources = mergeCitations(discoveredSources, foundCitations);
+    }
+
+    if (interaction.status === 'completed') {
+      const markdown = extractInteractionReportText(interaction);
+      if (!markdown.trim()) {
+        throw new Error('Deep Research agent completed with an empty output.');
+      }
+      const mdCitations = extractUrlsFromMarkdown(markdown);
+      discoveredSources = mergeCitations(discoveredSources, mdCitations);
+
+      onProgress({
+        engine: 'interactions',
+        phase: 'structuring',
+        elapsedMs: Date.now() - startTime,
+        statusText: 'Structuring report metrics, charts, and visual artifacts...',
+        steps: [
+          initStep,
+          {
+            id: 'agent-done',
+            label: `Agent completed synthesis (${discoveredSources.length} citations)`,
+            status: 'done',
+          },
+          {
+            id: 'compile',
+            label: 'Extracting quantitative charts & structured sections',
+            status: 'running',
+          },
+        ],
+        discoveredSources,
       });
 
-  if (useServerProxy && createRes.status === 401) {
-    throw new AuthExpiredError();
-  }
+      return {
+        markdown,
+        citations: discoveredSources,
+        engineLabel: `Gemini Deep Research (${settings.deepResearchAgent})`,
+      };
+    }
 
-  if (!createRes.ok) {
-    const errText = await createRes.text().catch(() => createRes.statusText);
-    throw new Error(`Interactions API ${createRes.status}: ${errText}`);
-  }
+    if (interaction.status === 'failed' || interaction.status === 'cancelled') {
+      throw new Error(
+        interaction.error?.message || `Deep Research ${interaction.status}`
+      );
+    }
 
-  const created = (await createRes.json()) as InteractionResource;
-  if (!created.id) {
-    throw new Error('Interactions API returned no interaction ID.');
-  }
+    return null;
+  };
 
-  steps[0].status = 'done';
-  let discoveredSources: Citation[] = [];
-  const maxPolls = 90; // up to ~6 minutes
+  const immediateDone = checkCompletion(created);
+  if (immediateDone) return immediateDone;
 
+  // Poll up to ~8 minutes (12 * 5s = 60s, then 52 * 8s = 416s)
+  const maxPolls = 64;
   for (let i = 0; i < maxPolls; i++) {
-    await sleep(4000, signal);
+    await sleep(i < 12 ? 5000 : 8000, signal);
 
     const pollRes = useServerProxy
       ? await fetch('/api/proxy', {
@@ -292,75 +490,30 @@ async function runNativeInteractionsResearch(opts: {
     }
 
     const interaction = (await pollRes.json()) as InteractionResource;
-    const foundCitations = extractInteractionCitations(interaction);
-    if (foundCitations.length > 0) {
-      discoveredSources = mergeCitations(discoveredSources, foundCitations);
-    }
+    const completed = checkCompletion(interaction);
+    if (completed) return completed;
 
-    const remoteSteps = (interaction.steps || []).slice(-6).map((s, idx) => {
-      const snippet = (s.content || [])
-        .map((c) => c.text || '')
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .slice(0, 110);
-      return {
-        id: `remote-${idx}`,
-        label: s.type === 'thought' ? 'Analyzing evidence' : 'Research step',
-        detail: snippet || undefined,
-        status: 'done' as const,
-      };
-    });
-
-    if (interaction.status === 'completed') {
-      const markdown = extractInteractionReportText(interaction);
-      if (!markdown.trim()) {
-        throw new Error('Deep Research completed with an empty report.');
-      }
-      const mdCitations = extractUrlsFromMarkdown(markdown);
-      discoveredSources = mergeCitations(discoveredSources, mdCitations);
-
-      onProgress({
-        engine: 'interactions',
-        phase: 'structuring',
-        elapsedMs: Date.now() - startTime,
-        statusText: 'Structuring report metrics, charts, and visual artifacts...',
-        steps: [
-          ...steps,
-          ...remoteSteps,
-          {
-            id: 'compile',
-            label: 'Extracting quantitative charts & structured sections',
-            status: 'running',
-          },
-        ],
-        discoveredSources,
-      });
-
-      return {
-        markdown,
-        citations: discoveredSources,
-        engineLabel: `Gemini Deep Research (${settings.deepResearchAgent})`,
-      };
-    }
-
-    if (interaction.status === 'failed' || interaction.status === 'cancelled') {
-      throw new Error(
-        interaction.error?.message || `Deep Research ${interaction.status}`
-      );
-    }
+    const thoughtNotes = extractInteractionThoughts(interaction);
+    const thoughtSteps: ResearchStep[] = thoughtNotes.map((note, idx) => ({
+      id: `thought-${idx}`,
+      label: note,
+      status: 'done',
+    }));
 
     onProgress({
       engine: 'interactions',
       phase: 'searching',
       elapsedMs: Date.now() - startTime,
-      statusText: `Deep Research agent investigating (${discoveredSources.length} sources found)...`,
+      statusText:
+        discoveredSources.length > 0
+          ? `Deep Research agent investigating (${discoveredSources.length} sources found)...`
+          : 'Gemini Deep Research agent browsing & reading sources (typically 2–6 min)...',
       steps: [
-        ...steps,
-        ...remoteSteps,
+        initStep,
+        ...thoughtSteps,
         {
           id: 'active-poll',
-          label: 'Synthesizing multi-source evidence...',
+          label: 'Autonomous multi-step web research in progress...',
           status: 'running',
         },
       ],
@@ -368,13 +521,15 @@ async function runNativeInteractionsResearch(opts: {
     });
   }
 
-  throw new Error('Deep Research timed out before completion.');
+  throw new Error(
+    'Gemini Deep Research Agent timed out after 8 minutes. Try the Fast Parallel (Hydrogen) engine in the composer for ~45s research with live sources.'
+  );
 }
 
 /**
- * Multi-step Gemini 4 Hydrogen Autonomous Research Pipeline.
- * Used as a fallback if Interactions API is unavailable/rate-limited, or when
- * Academic Search + Tavily key is explicitly active.
+ * Fast Parallel Gemini 4 Hydrogen Autonomous Research Pipeline.
+ * Plans 4 angles, searches all 4 in parallel (showing live source count climb),
+ * streams synthesis live, and compiles structured charts/KPIs.
  */
 async function runHydrogenResearchPipeline(opts: {
   query: string;
@@ -387,6 +542,7 @@ async function runHydrogenResearchPipeline(opts: {
   fallbackReason?: string;
   signal?: AbortSignal;
   onProgress: (progress: ResearchProgress) => void;
+  onDraftChunk?: (markdownSoFar: string) => void;
 }): Promise<{ markdown: string; citations: Citation[]; engineLabel: string }> {
   const {
     query,
@@ -399,29 +555,31 @@ async function runHydrogenResearchPipeline(opts: {
     fallbackReason,
     signal,
     onProgress,
+    onDraftChunk,
   } = opts;
 
   const steps: ResearchStep[] = [];
   if (fallbackReason) {
     steps.push({
       id: 'switch',
-      label: 'Switched to Aurora Hydrogen Research Pipeline',
+      label: 'Switched to Fast Parallel Hydrogen Research',
       detail: fallbackReason,
       status: 'warning',
     });
   }
 
-  steps.push({
+  const planStep: ResearchStep = {
     id: 'plan',
-    label: 'Decomposing research question into sub-queries',
+    label: 'Planning targeted research sub-queries',
     status: 'running',
-  });
+  };
+  steps.push(planStep);
 
   onProgress({
     engine: 'hydrogen-pipeline',
     phase: 'planning',
     elapsedMs: Date.now() - startTime,
-    statusText: 'Planning multi-step research angles with Gemini 4 Hydrogen...',
+    statusText: 'Planning parallel research angles with Gemini 4 Hydrogen...',
     steps: [...steps],
     discoveredSources: [],
   });
@@ -430,89 +588,133 @@ async function runHydrogenResearchPipeline(opts: {
     apiKey: settings.geminiKey,
     useServerProxy,
     model: settings.model,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'low',
     responseMimeType: 'application/json',
     signal,
-    prompt: `Break down this research request into 4 focused, complementary search sub-questions (covering overview, quantitative data/benchmarks, recent developments, and trade-offs/risks).\nReturn JSON: {"subQuestions": ["..."]}\n\nRequest: ${query}`,
+    prompt: `Break down this research request into 4 focused, complementary search sub-questions (covering core landscape, quantitative benchmarks/numbers, recent 2025-2026 developments, and challenges/comparisons).\nReturn JSON: {"subQuestions": ["..."]}\n\nRequest: ${query}`,
   });
 
   const planJson = safeParseJson<{ subQuestions?: string[] }>(planRes.text);
   const subQuestions =
-    planJson?.subQuestions?.filter((q) => typeof q === 'string' && q.trim()).slice(0, 5) || [
+    planJson?.subQuestions
+      ?.filter((q) => typeof q === 'string' && q.trim())
+      .slice(0, 4) || [
       query,
-      `${query} statistics benchmarks market data`,
-      `${query} recent advances challenges comparison`,
+      `${query} quantitative data benchmarks market size`,
+      `${query} recent developments 2025 2026`,
+      `${query} comparison limitations outlook`,
     ];
 
-  steps[steps.length - 1].status = 'done';
-  steps[steps.length - 1].detail = `${subQuestions.length} targeted angles planned`;
+  planStep.status = 'done';
+  planStep.detail = `${subQuestions.length} parallel angles queued`;
 
   let discoveredSources: Citation[] = [];
-  const evidenceBlocks: string[] = [];
+  const evidenceBlocks: string[] = new Array(subQuestions.length).fill('');
+  const useTavily =
+    academicFocus && (Boolean(settings.tavilyKey.trim()) || useServerTavilyProxy);
 
-  const useTavily = academicFocus && (Boolean(settings.tavilyKey.trim()) || useServerTavilyProxy);
+  const subSteps: ResearchStep[] = subQuestions.map((sq, i) => ({
+    id: `sq-${i}`,
+    label: `Researching: ${sq.slice(0, 74)}${sq.length > 74 ? '…' : ''}`,
+    status: 'running',
+  }));
+  steps.push(...subSteps);
 
-  for (let i = 0; i < subQuestions.length; i++) {
-    const sq = subQuestions[i];
-    const stepId = `sq-${i}`;
-    steps.push({
-      id: stepId,
-      label: `Investigating: ${sq.slice(0, 72)}${sq.length > 72 ? '…' : ''}`,
-      status: 'running',
-    });
+  let completedQueries = 0;
 
-    onProgress({
-      engine: 'hydrogen-pipeline',
-      phase: 'searching',
-      elapsedMs: Date.now() - startTime,
-      statusText: `Gathering evidence (${i + 1}/${subQuestions.length})...`,
-      steps: [...steps],
-      discoveredSources: [...discoveredSources],
-    });
+  onProgress({
+    engine: 'hydrogen-pipeline',
+    phase: 'searching',
+    elapsedMs: Date.now() - startTime,
+    statusText: `Searching ${subQuestions.length} angles in parallel...`,
+    steps: [...steps],
+    discoveredSources: [],
+  });
 
-    if (useTavily) {
-      const tavilyRes = await tavilySearch(settings.tavilyKey, sq, {
-        academic: true,
-        maxResults: 5,
-        signal,
-        useServerProxy: useServerTavilyProxy && !settings.tavilyKey.trim(),
-      });
-      discoveredSources = mergeCitations(discoveredSources, tavilyRes.citations);
-      const formatted = tavilyRes.results
-        .map((r) => `- **${r.title}** (${r.url}): ${r.content}`)
-        .join('\n');
-      evidenceBlocks.push(`### Angle: ${sq}\n${tavilyRes.answer || ''}\n${formatted}`);
-    } else {
-      const searchRes = await generateGeminiContent({
-        apiKey: settings.geminiKey,
-        useServerProxy,
-        model: settings.model,
-        thinkingLevel: 'medium',
-        useGoogleSearch: true,
-        signal,
-        systemInstruction: academicFocus
-          ? `Prioritize peer-reviewed academic literature (${ACADEMIC_DOMAINS.slice(0, 8).join(', ')}). Report concrete numbers, years, benchmarks, and exact source details.`
-          : 'Gather factual, quantitative, and up-to-date evidence using Google Search. Include concrete figures, dates, comparisons, and named sources.',
-        prompt: `Research this sub-question thoroughly and extract key facts, figures, comparisons, and named sources:\n\n${sq}`,
-      });
-      discoveredSources = mergeCitations(discoveredSources, searchRes.citations);
-      evidenceBlocks.push(`### Angle: ${sq}\n${searchRes.text}`);
+  const settled = await Promise.allSettled(
+    subQuestions.map(async (sq, i) => {
+      const { signal: subSignal, cleanup } = createTimeoutSignal(signal, 45000);
+      try {
+        if (useTavily) {
+          const tavilyRes = await tavilySearch(settings.tavilyKey, sq, {
+            academic: true,
+            maxResults: 5,
+            signal: subSignal,
+            useServerProxy: useServerTavilyProxy && !settings.tavilyKey.trim(),
+          });
+          discoveredSources = mergeCitations(discoveredSources, tavilyRes.citations);
+          const formatted = tavilyRes.results
+            .map((r) => `- **${r.title}** (${r.url}): ${r.content}`)
+            .join('\n');
+          evidenceBlocks[i] = `### Angle: ${sq}\n${tavilyRes.answer || ''}\n${formatted}`;
+          subSteps[i].detail = `${tavilyRes.citations.length} academic sources`;
+        } else {
+          const searchRes = await generateGeminiContent({
+            apiKey: settings.geminiKey,
+            useServerProxy,
+            model: settings.model,
+            thinkingLevel: 'low',
+            useGoogleSearch: true,
+            signal: subSignal,
+            systemInstruction: academicFocus
+              ? `Prioritize peer-reviewed academic literature (${ACADEMIC_DOMAINS.slice(0, 8).join(', ')}). Report concrete numbers, years, benchmarks, and exact source details.`
+              : 'Gather factual, quantitative, and up-to-date evidence using Google Search. Include concrete figures, dates, comparisons, and named sources.',
+            prompt: `Research this sub-question thoroughly and extract key facts, figures, comparisons, and named sources:\n\n${sq}`,
+          });
+          discoveredSources = mergeCitations(discoveredSources, searchRes.citations);
+          evidenceBlocks[i] = `### Angle: ${sq}\n${searchRes.text}`;
+          subSteps[i].detail =
+            searchRes.citations.length > 0
+              ? `${searchRes.citations.length} web sources`
+              : 'Grounded notes extracted';
+        }
+        subSteps[i].status = 'done';
+      } catch (err) {
+        if (err instanceof AuthExpiredError || (signal?.aborted)) {
+          throw err;
+        }
+        subSteps[i].status = 'warning';
+        subSteps[i].detail = err instanceof Error ? err.message.slice(0, 60) : 'Partial timeout';
+      } finally {
+        cleanup();
+        completedQueries += 1;
+        if (!signal?.aborted) {
+          onProgress({
+            engine: 'hydrogen-pipeline',
+            phase: 'searching',
+            elapsedMs: Date.now() - startTime,
+            statusText: `Gathered evidence from ${completedQueries}/${subQuestions.length} angles (${discoveredSources.length} sources)...`,
+            steps: [...steps],
+            discoveredSources: [...discoveredSources],
+          });
+        }
+      }
+    })
+  );
+
+  for (const r of settled) {
+    if (r.status === 'rejected') {
+      throw r.reason;
     }
-
-    steps[steps.length - 1].status = 'done';
   }
 
-  steps.push({
+  const validEvidence = evidenceBlocks.filter(Boolean);
+  if (validEvidence.length === 0) {
+    throw new Error('All parallel research queries failed to gather evidence. Please check your API key and connection.');
+  }
+
+  const synthStep: ResearchStep = {
     id: 'synthesize',
-    label: 'Synthesizing comprehensive Deep Research report',
+    label: 'Streaming comprehensive Deep Research report',
     status: 'running',
-  });
+  };
+  steps.push(synthStep);
 
   onProgress({
     engine: 'hydrogen-pipeline',
     phase: 'synthesizing',
     elapsedMs: Date.now() - startTime,
-    statusText: 'Synthesizing cited deep research report with Gemini 4 Hydrogen...',
+    statusText: `Synthesizing report from ${discoveredSources.length} sources...`,
     steps: [...steps],
     discoveredSources: [...discoveredSources],
   });
@@ -526,18 +728,23 @@ async function runHydrogenResearchPipeline(opts: {
     .map((s, idx) => `[${idx + 1}] ${s.title} — ${s.url}`)
     .join('\n');
 
-  const synthRes = await generateGeminiContent({
+  let draftSoFar = '';
+  const synthText = await streamGeminiText({
     apiKey: settings.geminiKey,
     useServerProxy,
     model: settings.model,
-    thinkingLevel: 'high',
+    thinkingLevel: 'medium',
     signal,
-    prompt: `Write an authoritative, exhaustive, well-structured Deep Research report in Markdown answering the user's request.\n\nUser Request: ${query}${attachmentContext}\n\nVerified Evidence Gathered:\n${evidenceBlocks.join('\n\n')}\n\nSource Directory:\n${sourcesDirectory || 'Cite authoritative references inline.'}\n\nRequirements:\n- Include an Executive Summary, detailed analytical sections with headings, comparative tables where helpful, quantitative metrics, timeline milestones if applicable, and Key Takeaways.\n- Cite sources inline using markdown links [Title](url) from the Source Directory where relevant.`,
+    prompt: `Write an authoritative, exhaustive, well-structured Deep Research report in Markdown answering the user's request.\n\nUser Request: ${query}${attachmentContext}\n\nVerified Evidence Gathered:\n${validEvidence.join('\n\n')}\n\nSource Directory:\n${sourcesDirectory || 'Cite authoritative references inline.'}\n\nRequirements:\n- Include an Executive Summary, detailed analytical sections with headings, comparative tables where helpful, quantitative metrics, timeline milestones if applicable, and Key Takeaways.\n- Cite sources inline using markdown links [Title](url) from the Source Directory where relevant.`,
+    onTextChunk: (delta) => {
+      draftSoFar += delta;
+      onDraftChunk?.(draftSoFar);
+    },
   });
 
-  steps[steps.length - 1].status = 'done';
+  synthStep.status = 'done';
 
-  const mdCitations = extractUrlsFromMarkdown(synthRes.text);
+  const mdCitations = extractUrlsFromMarkdown(synthText);
   discoveredSources = mergeCitations(discoveredSources, mdCitations);
 
   onProgress({
@@ -557,11 +764,11 @@ async function runHydrogenResearchPipeline(opts: {
   });
 
   return {
-    markdown: synthRes.text,
+    markdown: synthText,
     citations: discoveredSources,
     engineLabel: useTavily
-      ? `${settings.model} + Academic Tavily Engine`
-      : `${settings.model} Multi-Step Research`,
+      ? `${settings.model} + Academic Tavily (Parallel)`
+      : `${settings.model} Fast Parallel Research`,
   };
 }
 
@@ -702,7 +909,7 @@ ${markdown.slice(0, 32000)}`;
       apiKey: settings.geminiKey,
       useServerProxy,
       model: settings.model,
-      thinkingLevel: 'medium',
+      thinkingLevel: 'low',
       responseMimeType: 'application/json',
       signal,
       prompt: schemaPrompt,
@@ -749,59 +956,34 @@ export async function runDeepResearch(opts: {
   academicFocus: boolean;
   attachments: Attachment[];
   settings: ApiSettings;
+  engine?: DeepResearchEngine;
   useServerProxy?: boolean;
   useServerTavilyProxy?: boolean;
   signal?: AbortSignal;
   onProgress: (progress: ResearchProgress) => void;
+  onDraftChunk?: (markdownSoFar: string) => void;
 }): Promise<ResearchReportData> {
   const {
     query,
     academicFocus,
     attachments,
     settings,
+    engine = settings.deepResearchEngine || 'hydrogen-fast',
     useServerProxy = false,
     useServerTavilyProxy = false,
     signal,
     onProgress,
+    onDraftChunk,
   } = opts;
   const startTime = Date.now();
-
-  let researchResult: { markdown: string; citations: Citation[]; engineLabel: string };
 
   const preferTavilyAcademic =
     academicFocus && (Boolean(settings.tavilyKey.trim()) || useServerTavilyProxy);
 
-  if (preferTavilyAcademic) {
-    researchResult = await runHydrogenResearchPipeline({
-      query,
-      academicFocus,
-      attachments,
-      settings,
-      useServerProxy,
-      useServerTavilyProxy,
-      startTime,
-      signal,
-      onProgress,
-    });
-  } else {
-    try {
-      researchResult = await runNativeInteractionsResearch({
-        query,
-        academicFocus,
-        attachments,
-        settings,
-        useServerProxy,
-        startTime,
-        signal,
-        onProgress,
-      });
-    } catch (err) {
-      if (err instanceof AuthExpiredError || (err instanceof DOMException && err.name === 'AbortError')) {
-        throw err;
-      }
-      const reason =
-        err instanceof Error ? err.message.slice(0, 120) : 'Interactions endpoint unavailable';
-      researchResult = await runHydrogenResearchPipeline({
+  const useHydrogenPipeline = engine === 'hydrogen-fast' || preferTavilyAcademic;
+
+  const researchResult = useHydrogenPipeline
+    ? await runHydrogenResearchPipeline({
         query,
         academicFocus,
         attachments,
@@ -809,12 +991,22 @@ export async function runDeepResearch(opts: {
         useServerProxy,
         useServerTavilyProxy,
         startTime,
-        fallbackReason: reason,
         signal,
         onProgress,
+        onDraftChunk,
+      })
+    : await runNativeInteractionsResearch({
+        query,
+        academicFocus,
+        attachments,
+        settings,
+        useServerProxy,
+        useServerTavilyProxy,
+        startTime,
+        signal,
+        onProgress,
+        onDraftChunk,
       });
-    }
-  }
 
   const reportData = await structureReportData({
     query,
@@ -827,7 +1019,7 @@ export async function runDeepResearch(opts: {
   });
 
   onProgress({
-    engine: preferTavilyAcademic ? 'hydrogen-pipeline' : 'interactions',
+    engine: useHydrogenPipeline ? 'hydrogen-pipeline' : 'interactions',
     phase: 'done',
     elapsedMs: Date.now() - startTime,
     statusText: 'Deep Research complete — ready to view or export.',

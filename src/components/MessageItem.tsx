@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import {
@@ -50,6 +50,23 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [thoughtsOpen, setThoughtsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [liveElapsedSec, setLiveElapsedSec] = useState(1);
+
+  const progress = message.researchProgress;
+  const showProgressCard =
+    Boolean(progress) && progress?.phase !== 'done' && !message.reportData && !message.error;
+
+  useEffect(() => {
+    if (!showProgressCard) return;
+    const baseMs = progress?.elapsedMs || 0;
+    const mountedAt = Date.now();
+    setLiveElapsedSec(Math.max(1, Math.round(baseMs / 1000)));
+    const timer = setInterval(() => {
+      const totalMs = baseMs + (Date.now() - mountedAt);
+      setLiveElapsedSec(Math.max(1, Math.round(totalMs / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [showProgressCard, progress?.elapsedMs]);
 
   const sanitizedHtml = useMemo(() => {
     if (!message.content) return '';
@@ -138,8 +155,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     }
   };
 
-  const progress = message.researchProgress;
-  const showProgressCard = progress && progress.phase !== 'done' && !message.reportData && !message.error;
+  const sourceCountLabel =
+    progress && progress.engine === 'interactions' && progress.discoveredSources.length === 0
+      ? 'Browsing web...'
+      : `${progress?.discoveredSources.length ?? 0} sources`;
 
   return (
     <div className="message-row assistant">
@@ -158,8 +177,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     {progress.engine === 'interactions'
                       ? 'Gemini Interactions Agent'
-                      : 'Gemini 4 Hydrogen Pipeline'}{' '}
-                    • {Math.max(1, Math.round(progress.elapsedMs / 1000))}s elapsed
+                      : 'Gemini 4 Hydrogen Parallel'}{' '}
+                    • {liveElapsedSec}s elapsed
                   </div>
                 </div>
               </div>
@@ -185,9 +204,24 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 {progress.statusText}
               </span>
               <span style={{ fontSize: 12, color: 'var(--accent-cyan)', fontWeight: 700 }}>
-                {progress.discoveredSources.length} sources
+                {sourceCountLabel}
               </span>
             </div>
+
+            {progress.discoveredSources.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {progress.discoveredSources.slice(0, 5).map((src, idx) => (
+                  <span
+                    key={`${src.url}-${idx}`}
+                    className="citation-chip"
+                    style={{ padding: '3px 9px', fontSize: 11 }}
+                  >
+                    <Globe size={10} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
+                    <span className="citation-chip-title">{src.domain || src.title}</span>
+                  </span>
+                ))}
+              </div>
+            )}
 
             <div className="research-steps-list">
               {progress.steps.map((s) => (

@@ -1,5 +1,7 @@
 export type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh';
 
+export type DeepResearchEngine = 'hydrogen-fast' | 'gemini-agent';
+
 export type DeepResearchAgentId =
   | 'deep-research-preview-04-2026'
   | 'deep-research-max-preview-04-2026';
@@ -15,6 +17,7 @@ export interface ApiSettings {
   tavilyKey: string;
   model: string;
   thinkingLevel: ThinkingLevel;
+  deepResearchEngine: DeepResearchEngine;
   deepResearchAgent: DeepResearchAgentId;
   rememberKeys: boolean;
   defaultReportFormat: ReportFormatChoice;

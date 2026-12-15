@@ -5,7 +5,8 @@ export const config = {
 };
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
-const SAFE_ID_REGEX = /^[a-zA-Z0-9._-]+$/;
+const SAFE_MODEL_REGEX = /^[a-zA-Z0-9._-]+$/;
+const SAFE_INTERACTION_ID_REGEX = /^[a-zA-Z0-9._:=+-]+$/;
 
 type ProxyAction =
   | 'gemini-stream'
@@ -80,7 +81,7 @@ export async function POST(request: Request): Promise<Response> {
 
   if (action === 'gemini-stream' || action === 'gemini-generate') {
     const model = String(body.model || 'gemini-4-hydrogen').trim();
-    if (!SAFE_ID_REGEX.test(model)) {
+    if (!SAFE_MODEL_REGEX.test(model)) {
       return jsonResponse({ error: 'Invalid model identifier.' }, 400);
     }
 
@@ -141,7 +142,11 @@ export async function POST(request: Request): Promise<Response> {
 
   if (action === 'interactions-get') {
     const interactionId = String(body.interactionId || '').trim();
-    if (!interactionId || !SAFE_ID_REGEX.test(interactionId)) {
+    if (
+      !interactionId ||
+      interactionId.includes('..') ||
+      !SAFE_INTERACTION_ID_REGEX.test(interactionId)
+    ) {
       return jsonResponse({ error: 'Invalid interactionId.' }, 400);
     }
 

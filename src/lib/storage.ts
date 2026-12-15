@@ -8,6 +8,7 @@ export const DEFAULT_SETTINGS: ApiSettings = {
   tavilyKey: '',
   model: 'gemini-4-hydrogen',
   thinkingLevel: 'high',
+  deepResearchEngine: 'hydrogen-fast',
   deepResearchAgent: 'deep-research-preview-04-2026',
   rememberKeys: true,
   defaultReportFormat: 'ask',
