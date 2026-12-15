@@ -1,195 +1,112 @@
-# Aurora Chatbot 🌌
+# Aurora 2.0 🌌
 
 ![Logo](aurora-logo_github.gif)
 
-Aurora is a modern web-based chatbot that combines the power of Google's Gemini AI with real-time web search capabilities via Tavily. It features a sleek dark-themed interface with support for file attachments and conversation history management.
+Aurora is a modern AI research and conversational workspace powered by **Google Gemini 4 Hydrogen (`gemini-4-hydrogen`)**, combining a luminous midnight-cobalt glassmorphic interface with **Deep Research** capabilities and multi-format report synthesis.
 
-## Features
+## What's New in Aurora 2.0
 
-- **AI-Powered Conversations**: Uses Google's Gemini 2.5 Flash Lite model for intelligent responses
-- **Dual Search Modes**:
-  - **Web Search**: General web searches for current information
-  - **Academic Search**: Filtered searches across 16+ academic sources (ArXiv, Scholar, PubMed, IEEE, etc.)
-- **Search Mode Toggle**: Easy checkbox to enable/disable academic search with real-time label updates
-- **File Attachments**: Upload and process various file types with your messages
-- **Conversation Memory**: Maintains full conversation history for context-aware responses
-- **Modern UI**: Beautiful dark theme with purple and cyan accent colors
-- **Real-time Processing**: Live status updates during searches and file processing
-- **Responsive Design**: Works on different screen sizes
+- **Gemini 4 Hydrogen (`gemini-4-hydrogen`)**:
+  - Server-Sent Events (SSE) streaming responses with adjustable `thinkingLevel` (`minimal`, `low`, `medium`, `high`, `xhigh`).
+  - Collapsible **Aurora Reasoning** live thought viewer (`includeThoughts: true`).
+  - Native **Google Search Grounding** with clickable inline source citations.
+  - Multimodal attachments (images, PDFs, audio, code, documents) and Web Speech API voice input.
+- **Orbix-Inspired Midnight Sky UI**:
+  - Luminous cerulean-to-midnight sky gradient canvas with custom **Aurora Orb** avatar, frosted glass bento cards, warm coral-rose-violet Deep Research pill, and a floating bottom composer dock.
+  - Persistent slide-over conversation history sidebar with search and Deep Research badges.
+- **Optional Tavily Academic Search**:
+  - **Gemini API Key** is required; **Tavily API Key** is optional.
+  - Without Tavily, Aurora uses Gemini's native Google Search grounding across both Chat and Academic modes.
+  - With a Tavily key configured, **Academic Mode** unlocks filtered advanced search across 16+ scholarly repositories (`arxiv.org`, `scholar.google.com`, `semanticscholar.org`, `pubmed.ncbi.nlm.nih.gov`, `ieee.org`, `acm.org`, `nature.com`, `springer.com`, and more).
+  - Supports both direct key entry in Settings and uploading Aurora's legacy `{ "gemini": "...", "tavily": "..." }` JSON file.
+- **Deep Research + Artifact Studio (User-Chosen Output Format)**:
+  - Dual-engine execution: **Gemini Deep Research Interactions API** (`deep-research-preview-04-2026` / `deep-research-max-preview-04-2026`) with automatic fallback to a multi-step **Gemini 4 Hydrogen** planning, parallel search, and synthesis pipeline (plus Scholar Focus mode).
+  - Extracts real quantitative metrics, KPIs, comparison tables, timelines, and grounded citations—then lets you choose (and switch anytime without re-running) between:
+    1. **Interactive HTML Slide Deck**: Self-contained, zero-dependency 16:9 animated presentation with choreographed reveals, chart re-entry animations, keyboard/swipe navigation, grid overview (`G`), fullscreen (`F`), and print support.
+    2. **Interactive HTML Report**: Scrollable intelligence dashboard with sticky scroll-spy table of contents, hover-interactive SVG charts, searchable/sortable data tables, and theme switcher.
+    3. **PDF Report**: Editorial print-ready layout with vector SVG charts, 1-click `.pdf` download (`html2pdf.js`), and crisp browser Print-to-PDF.
 
-## Setup Requirements
+## Quick Start
 
-### API Keys
+### Prerequisites
 
-Aurora requires two API keys to function:
+- Node.js 20+ and npm
 
-1. **Gemini API Key** - Get from [Google AI Studio](https://aistudio.google.com/apikey)
-2. **Tavily API Key** - Get from [Tavily AI Search](https://tavily.com/)
+### Install & Run
 
-### Configuration
-
-Create a JSON file with your API keys in the following format:
-
-```json
-{
-  "gemini": "your-gemini-api-key",
-  "tavily": "your-tavily-api-key"
-}
+```bash
+npm install
+npm run dev
 ```
 
-## Usage
+Open the local URL printed by Vite (typically `http://localhost:5173`), click the **Settings** icon (top right), and enter your **Gemini API Key** from [Google AI Studio](https://aistudio.google.com/apikey) (or import your existing Aurora JSON keys file).
 
-1. Open `aurora.html` in a modern web browser
-2. Click "Choose API Keys File" and select your JSON configuration file
-3. Wait for the confirmation message
-4. Start chatting with Aurora!
+### Available Scripts
 
-### Features
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Start Vite development server (set `AURORA_PIN=...` to test the PIN gate locally) |
+| `npm run build` | Type-check (`tsc --noEmit` & `tsc -p tsconfig.api.json --noEmit`) and build to `dist/` |
+| `npm run preview` | Preview the built `dist/` bundle locally |
+| `npm run typecheck` | Run strict TypeScript checking across frontend and `/api` functions |
+| `npm test` | Run Vitest unit tests (including PIN gate & proxy auth tests) |
 
-- **Text Messages**: Type messages naturally into the input field
-- **File Attachments**: Click the paperclip icon to attach files
-- **Web Search**: Aurora will automatically search the web when needed
-- **Academic Search Mode**:
-  - Toggle the 🎓 Academic Search checkbox before asking research questions
-  - Aurora will prioritize academic sources like ArXiv, Google Scholar, PubMed, IEEE, ACM, and more
-  - Mode indicator shows "Web Search" or "📚 Academic Search"
-- **Keyboard Shortcuts**: Press Enter to send, Shift+Enter for new line
-- **Message Status**: Track search queries, academic searches, and file processing in real-time
+## Deploying to Vercel (with PIN Gate)
 
-### Academic Search Sources
+Aurora includes a server-side **PIN Gate** (`/api/auth` and `/api/proxy`) so you can deploy publicly to Vercel while keeping random visitors locked out:
 
-When Academic Search mode is enabled, Aurora searches across these 16+ authoritative academic sources:
+1. Push or import this repository in **Vercel**.
+2. In **Vercel Project Settings → Environment Variables**, configure:
+   - **`AURORA_PIN`** *(Required)*: Your private access PIN (numeric or alphanumeric). If unset, the deployment **fails closed** and stays locked.
+   - **`AURORA_SESSION_SECRET`** *(Optional)*: Custom secret for signing `HttpOnly` session cookies (derived securely from `AURORA_PIN` if omitted).
+   - **`GEMINI_API_KEY`** *(Optional, Recommended)*: Store your Gemini API key server-side on Vercel so requests proxy through `/api/proxy` (only after PIN unlock) without exposing your key to the browser or needing to re-enter it on other devices.
+   - **`TAVILY_API_KEY`** *(Optional)*: Store your Tavily key server-side behind the PIN gate for 16-domain Academic Search.
+3. Deploy! Visitors will see the Aurora PIN Lock Screen (`PinGate`), with constant-time PIN verification, `HttpOnly` HMAC-signed session cookies, 5-attempt rate limiting (15-minute cooldown), and a **Lock** button in the top bar.
 
-| Source | Focus |
-|--------|-------|
-| ArXiv | Preprints in physics, CS, math, etc. |
-| Google Scholar | Multi-disciplinary research |
-| ResearchGate | Researcher network & papers |
-| Semantic Scholar | AI-indexed academic papers |
-| PubMed | Biomedical & life sciences |
-| DOI.org | Digital object identifiers |
-| IEEE | Engineering & technology |
-| ACM | Computer science & IT |
-| JSTOR | Humanities & social sciences |
-| ScienceDirect | Multidisciplinary journals |
-| Nature | Multidisciplinary research |
-| Springer | Academic publishing |
-| Wiley | Scientific publications |
-| PLOS | Open-access journals |
-| bioRxiv | Biology preprints |
-| medRxiv | Medical preprints |
+> **Important:** Never prefix `AURORA_PIN` or API keys with `VITE_`, as `VITE_*` variables are bundled into public client JavaScript.
 
-## Technical Stack
+## Project Architecture
 
-- **Frontend**: HTML5, CSS3, JavaScript (ES6+)
-- **AI Model**: Google Gemini 2.5 Flash Lite
-- **Search Engine**: Tavily AI Search API with domain filtering
-- **Markdown Rendering**: Marked.js
-- **Icons**: Font Awesome 6.5.2
-
-## How Academic Search Works
-
-Aurora uses Tavily's `include_domains` parameter to filter searches to academic sources when Academic Search mode is enabled:
-
-1. **Mode Toggle**: User enables 🎓 Academic Search checkbox
-2. **Tool Selection**: Gemini prioritizes the `academic_search` tool over `tavily_search`
-3. **Domain Filtering**: Tavily API receives a whitelist of 16+ academic domains
-4. **Advanced Search**: Academic searches use "advanced" depth for better relevance
-5. **Result Processing**: Gemini synthesizes academic results with proper context
-
-**Key Differences**:
-- **Web Search**: Basic depth, unrestricted domains, up to 5 results
-- **Academic Search**: Advanced depth, academic domains only, up to 5 results
-
-## File Structure
-
-```
-aurora.html
-├── HTML Structure
-│   ├── Chat Header
-│   ├── API Key Setup Panel
-│   └── Chat Interface
-├── CSS Styling
-│   ├── Color Theme Variables
-│   ├── Layout Styles
-│   ├── Message Bubbles
-│   ├── Input Area
-│   └── Animations
-└── JavaScript
-    ├── API Integration
-    ├── Message Management
-    ├── File Handling
-    ├── Gemini API Calls
-    └── Tavily Search Integration
+```text
+api/
+├── _lib/auth.ts                # Constant-time PIN verification, HMAC cookies & rate limiting
+├── auth.ts                     # GET/POST/DELETE /api/auth serverless handler
+└── proxy.ts                    # PIN-gated streaming proxy for Gemini, Deep Research & Tavily
+src/
+├── components/
+│   ├── ArtifactStudioModal.tsx # Live sandboxed preview + format/theme switcher + exports
+│   ├── AuroraOrb.tsx           # Custom luminous Aurora Orb SVG/CSS emblem
+│   ├── Composer.tsx            # Floating dock with mode pills, thinking selector, files, voice
+│   ├── Header.tsx              # Top glass navigation, Lock button & Deep Research toggle
+│   ├── MessageItem.tsx         # Bubbles, reasoning box, research progress & artifact cards
+│   ├── PinGate.tsx             # Orbix-inspired PIN lock screen with keypad & rate-limit UI
+│   ├── SettingsModal.tsx       # API keys, JSON import, model/agent/format preferences
+│   ├── Sidebar.tsx             # Persistent conversation history drawer
+│   └── WelcomeHero.tsx         # Hero greeting & 2x2 quick-action bento grid
+├── lib/
+│   ├── generators/
+│   │   ├── shared.ts                   # Theme palettes, escaping, inline SVG chart builders
+│   │   ├── slideDeckGenerator.ts       # Single-file 16:9 interactive HTML slide deck compiler
+│   │   ├── interactiveReportGenerator.ts # Single-file interactive HTML dashboard compiler
+│   │   └── pdfReportGenerator.ts       # Editorial PDF HTML builder & html2pdf.js exporter
+│   ├── auth.ts                 # Frontend /api/auth client & AuthExpiredError
+│   ├── deepResearch.ts         # Interactions API + Hydrogen pipeline + structured chart extractor
+│   ├── gemini.ts               # Gemini 4 Hydrogen SSE streaming & tool loop
+│   ├── storage.ts              # localStorage persistence & legacy JSON key parser
+│   └── tavily.ts               # Optional Tavily Web & 16-domain Academic search
+├── styles/
+│   └── theme.css               # Orbix-inspired midnight cerulean design tokens & PIN gate styles
+└── types/
+    └── aurora.ts               # Shared TypeScript interfaces
 ```
 
-## API Functions
+## Security & Privacy
 
-### Gemini Integration
-- Sends conversation history to Google's Gemini API
-- Handles tool calling for web search
-- Manages multi-turn conversations with context
-
-### Tavily Search
-- Performs web searches when requested
-- Returns top 5 results with answer synthesis
-- Integrates results back into conversation flow
-
-### File Processing
-- Accepts any file type (images, documents, etc.)
-- Encodes files to base64 for API transmission
-- Displays file information and processing status
-
-## Styling
-
-The chatbot uses a sophisticated color scheme:
-
-- **Background**: Deep purple-black (#0D0B14)
-- **Primary Accent**: Purple (#8A2BE2)
-- **Secondary Accent**: Cyan (#00BFFF)
-- **Text**: Light gray (#E0E0E0)
-- **Glowing Effects**: Animated shadows and borders
-
-## Browser Compatibility
-
-- Chrome/Chromium (latest)
-- Firefox (latest)
-- Safari (latest)
-- Edge (latest)
-
-## Limitations
-
-- API keys are stored in browser memory only (not persisted)
-- File size is limited by browser and API constraints
-- Web search requires active internet connection
-- Gemini API has its own rate limits and usage policies
-
-## Security Notes
-
-- Always keep your API keys confidential
-- The HTML file runs entirely in the browser (client-side)
-- API keys are never logged or stored permanently
-- Use HTTPS when hosting on a server
-
-## Troubleshooting
-
-**"Error parsing JSON file"**: Ensure your API keys file is valid JSON with both "gemini" and "tavily" keys.
-
-**"API Error"**: Check that your API keys are valid and have active quotas.
-
-**"Search failed"**: Verify your Tavily API key is valid and you have search credits remaining.
-
-**No response**: Check browser console for errors (F12 → Console tab).
-
-## Future Enhancements
-
-- Local storage for conversation history
-- Customizable themes
-- Multiple conversation threads
-- Voice input/output support
-- Custom system prompts
-- Export conversation history
+- Aurora runs 100% client-side in your browser (or via your PIN-protected `/api/proxy` when deployed on Vercel); API keys never leave your browser except directly to Google Gemini / Tavily API endpoints.
+- Browser-entered API keys are **write-only**: once saved, they are never rendered or viewable again in Settings (they can only be replaced or removed).
+- Keys are only persisted to `localStorage` if **"Remember API keys in this browser"** is checked.
+- Markdown output is sanitized with `DOMPurify`, and all generated HTML artifacts escape dynamic content and script boundaries.
 
 ## License
 
-This project is provided as-is under the MIT License.
+This project is provided under the [MIT License](LICENSE).
