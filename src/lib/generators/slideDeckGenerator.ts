@@ -4,6 +4,7 @@ import {
   escapeHtml,
   formatShortDate,
   renderChartSvg,
+  safeHttpUrl,
 } from './shared';
 
 /**
@@ -216,7 +217,7 @@ export function buildSlideDeckHtml(
                 .slice(0, 10)
                 .map(
                   (s, idx) => `
-                <a class="source-row" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">
+                <a class="source-row" href="${escapeHtml(safeHttpUrl(s.url))}" target="_blank" rel="noopener noreferrer">
                   <span class="source-idx">[${idx + 1}]</span>
                   <span class="source-title">${escapeHtml(s.title)}</span>
                   <span class="source-dom">${escapeHtml(s.domain || '')}</span>

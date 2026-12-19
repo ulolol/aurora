@@ -4,6 +4,7 @@ import {
   escapeHtml,
   formatShortDate,
   renderChartSvg,
+  safeHttpUrl,
 } from './shared';
 
 /**
@@ -293,7 +294,7 @@ export function buildInteractiveReportHtml(
         <div class="source-grid">
           ${data.sources
             .map(
-              (s, idx) => `<a class="source-card" href="${escapeHtml(s.url)}" target="_blank" rel="noopener noreferrer">
+              (s, idx) => `<a class="source-card" href="${escapeHtml(safeHttpUrl(s.url))}" target="_blank" rel="noopener noreferrer">
                 <div style="font-size:11.5px;color:var(--accent);font-weight:700;">[${idx + 1}] ${escapeHtml(s.domain || '')}</div>
                 <div style="font-size:13.5px;font-weight:600;">${escapeHtml(s.title)}</div>
                 ${s.snippet ? `<div style="font-size:12px;color:var(--muted);">${escapeHtml(s.snippet.slice(0, 120))}</div>` : ''}

@@ -4,6 +4,7 @@ import {
   escapeHtml,
   formatShortDate,
   renderChartSvg,
+  safeHttpUrl,
   slugifyFilename,
 } from './shared';
 
@@ -299,7 +300,7 @@ export function buildPdfReportHtml(
       <div class="sources-list">
         ${data.sources
           .map(
-            (s, idx) => `<div><strong>[${idx + 1}]</strong> ${escapeHtml(s.title)} — <a href="${escapeHtml(s.url)}">${escapeHtml(s.url)}</a></div>`
+            (s, idx) => `<div><strong>[${idx + 1}]</strong> ${escapeHtml(s.title)} — <a href="${escapeHtml(safeHttpUrl(s.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.url)}</a></div>`
           )
           .join('') || '<div>Synthesized from grounded search results.</div>'}
       </div>

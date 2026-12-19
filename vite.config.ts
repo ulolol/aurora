@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
 
+const MAX_LOCAL_BODY_BYTES = 25 * 1024 * 1024;
+
 function auroraLocalApiPlugin(): Plugin {
   return {
     name: 'aurora-local-api',
@@ -39,8 +41,17 @@ function auroraLocalApiPlugin(): Plugin {
           let bodyBuffer: Buffer | undefined;
           if (method !== 'GET' && method !== 'HEAD') {
             const chunks: Buffer[] = [];
+            let totalBytes = 0;
             for await (const chunk of req) {
-              chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+              const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+              totalBytes += buf.length;
+              if (totalBytes > MAX_LOCAL_BODY_BYTES) {
+                res.statusCode = 413;
+                res.setHeader('Content-Type', 'application/json');
+                res.end(JSON.stringify({ error: 'Request body too large.' }));
+                return;
+              }
+              chunks.push(buf);
             }
             bodyBuffer = Buffer.concat(chunks);
           }
@@ -107,6 +118,13 @@ function auroraLocalApiPlugin(): Plugin {
 export default defineConfig({
   plugins: [react(), auroraLocalApiPlugin()],
   base: '/',
+  server: {
+    host: '127.0.0.1',
+    fs: {
+      strict: true,
+      deny: ['.env', '.env.*', '*.{crt,pem,key}', '**/.git/**'],
+    },
+  },
   build: {
     outDir: 'dist',
     sourcemap: false,

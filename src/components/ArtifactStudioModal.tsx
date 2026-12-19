@@ -171,7 +171,7 @@ export const ArtifactStudioModal: React.FC<ArtifactStudioModalProps> = ({
 
         <iframe
           className="studio-iframe"
-          sandbox="allow-scripts allow-same-origin allow-modals allow-popups"
+          sandbox="allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox"
           srcDoc={compiledHtml}
           title={`${report.title} — Aurora Artifact Preview`}
         />

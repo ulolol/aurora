@@ -21,7 +21,7 @@ import {
 } from 'lucide-react';
 import { ChatMessage, ReportFormat, ReportTheme, ResearchReportData } from '../types/aurora';
 import { formatBytes } from '../lib/storage';
-import { downloadTextFile, slugifyFilename } from '../lib/generators/shared';
+import { downloadTextFile, safeHttpUrl, slugifyFilename } from '../lib/generators/shared';
 import { buildSlideDeckHtml } from '../lib/generators/slideDeckGenerator';
 import { buildInteractiveReportHtml } from '../lib/generators/interactiveReportGenerator';
 import { downloadPdfReport } from '../lib/generators/pdfReportGenerator';
@@ -73,6 +73,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     const raw = marked.parse(message.content) as string;
     return DOMPurify.sanitize(raw, {
       ADD_ATTR: ['target', 'rel'],
+      ALLOW_UNKNOWN_PROTOCOLS: false,
     });
   }, [message.content]);
 
@@ -423,7 +424,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 {message.citations.slice(0, 8).map((c, idx) => (
                   <a
                     key={`${c.url}-${idx}`}
-                    href={c.url}
+                    href={safeHttpUrl(c.url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="citation-chip"

@@ -69,10 +69,25 @@ export function escapeHtml(input: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+export function safeHttpUrl(input: unknown): string {
+  const raw = String(input ?? '').trim();
+  if (!raw) return '#';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.href;
+    }
+    return '#';
+  } catch {
+    return '#';
+  }
+}
+
 export function safeJsonForScript(obj: unknown): string {
-  return JSON.stringify(obj)
-    .replace(/<\/script/gi, '<\\/script')
-    .replace(/<!--/g, '<\\!--');
+  return (JSON.stringify(obj) ?? 'null')
+    .replace(/</g, '\\u003c')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
 }
 
 export function formatShortDate(iso: string): string {

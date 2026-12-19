@@ -1,6 +1,7 @@
 import {
   DEFAULT_REMEMBER_TTL_SECONDS,
   DEFAULT_SESSION_TTL_SECONDS,
+  MAX_PIN_LENGTH,
   buildClearCookie,
   buildSessionCookie,
   checkRateLimit,
@@ -10,6 +11,7 @@ import {
   getConfiguredPin,
   getServerKeyFlags,
   getSessionSecret,
+  isAllowedOrigin,
   isHttpsRequest,
   isRequestAuthenticated,
   jsonResponse,
@@ -34,6 +36,10 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (!isAllowedOrigin(request)) {
+    return jsonResponse({ error: 'Cross-origin request rejected.' }, 403);
+  }
+
   const expectedPin = getConfiguredPin();
   if (!expectedPin) {
     return jsonResponse(
@@ -65,7 +71,14 @@ export async function POST(request: Request): Promise<Response> {
   let submittedPin = '';
   let remember = false;
   try {
-    const body = (await request.json()) as { pin?: unknown; remember?: unknown };
+    const rawBody = await request.json();
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return jsonResponse(
+        { configured: true, authenticated: false, error: 'Invalid JSON request body.' },
+        400
+      );
+    }
+    const body = rawBody as { pin?: unknown; remember?: unknown };
     submittedPin = typeof body.pin === 'string' ? body.pin.trim() : '';
     remember = Boolean(body.remember);
   } catch {
@@ -78,6 +91,13 @@ export async function POST(request: Request): Promise<Response> {
   if (!submittedPin) {
     return jsonResponse(
       { configured: true, authenticated: false, error: 'Please enter your PIN.' },
+      400
+    );
+  }
+
+  if (submittedPin.length > MAX_PIN_LENGTH) {
+    return jsonResponse(
+      { configured: true, authenticated: false, error: 'PIN exceeds maximum allowed length.' },
       400
     );
   }
@@ -132,6 +152,10 @@ export async function POST(request: Request): Promise<Response> {
 }
 
 export async function DELETE(request: Request): Promise<Response> {
+  if (!isAllowedOrigin(request)) {
+    return jsonResponse({ error: 'Cross-origin request rejected.' }, 403);
+  }
+
   const cookie = buildClearCookie(isHttpsRequest(request));
   return jsonResponse(
     {

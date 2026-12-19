@@ -1,4 +1,4 @@
-import { isRequestAuthenticated, jsonResponse } from './_lib/auth.js';
+import { isAllowedOrigin, isRequestAuthenticated, jsonResponse } from './_lib/auth.js';
 
 export const config = {
   runtime: 'nodejs',
@@ -23,6 +23,10 @@ interface ProxyRequestBody {
 }
 
 export async function POST(request: Request): Promise<Response> {
+  if (!isAllowedOrigin(request)) {
+    return jsonResponse({ error: 'Cross-origin request rejected.' }, 403);
+  }
+
   const auth = isRequestAuthenticated(request);
   if (!auth.configured || !auth.authenticated) {
     return jsonResponse(
@@ -33,9 +37,20 @@ export async function POST(request: Request): Promise<Response> {
 
   let body: ProxyRequestBody;
   try {
-    body = (await request.json()) as ProxyRequestBody;
+    const rawBody = await request.json();
+    if (!rawBody || typeof rawBody !== 'object' || Array.isArray(rawBody)) {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+    }
+    body = rawBody as ProxyRequestBody;
   } catch {
     return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+  }
+
+  if (
+    body.payload !== undefined &&
+    (typeof body.payload !== 'object' || body.payload === null || Array.isArray(body.payload))
+  ) {
+    return jsonResponse({ error: 'Invalid payload object.' }, 400);
   }
 
   const action = body.action;

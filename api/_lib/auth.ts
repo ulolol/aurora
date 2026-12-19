@@ -5,6 +5,8 @@ export const DEFAULT_REMEMBER_TTL_SECONDS = 7 * 24 * 60 * 60; // 7 days
 export const DEFAULT_SESSION_TTL_SECONDS = 24 * 60 * 60; // 24 hours token lifetime (session cookie)
 export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCKOUT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const MAX_PIN_LENGTH = 128;
+export const MAX_RATE_LIMIT_ENTRIES = 10_000;
 
 interface RateLimitEntry {
   failures: number;
@@ -168,9 +170,65 @@ export function buildClearCookie(secure: boolean): string {
 }
 
 export function getClientIp(request: Request): string {
+  const vercelXff = request.headers.get('x-vercel-forwarded-for');
+  if (vercelXff) {
+    const first = vercelXff.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = request.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
   const xff = request.headers.get('x-forwarded-for');
-  if (xff) return xff.split(',')[0].trim() || 'unknown';
-  return request.headers.get('x-real-ip')?.trim() || 'unknown';
+  if (xff) {
+    const first = xff.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  return 'unknown';
+}
+
+function pruneRateLimitStore(nowMs: number): void {
+  if (rateLimitStore.size < MAX_RATE_LIMIT_ENTRIES) return;
+  for (const [key, entry] of rateLimitStore.entries()) {
+    if (entry.lockedUntil <= nowMs && nowMs - entry.firstFailureAt > LOCKOUT_WINDOW_MS) {
+      rateLimitStore.delete(key);
+    }
+  }
+  while (rateLimitStore.size >= MAX_RATE_LIMIT_ENTRIES) {
+    const oldestKey = rateLimitStore.keys().next().value;
+    if (oldestKey === undefined) break;
+    rateLimitStore.delete(oldestKey);
+  }
+}
+
+export function isAllowedOrigin(request: Request): boolean {
+  const secFetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+
+  const origin = request.headers.get('origin')?.trim();
+  if (!origin) {
+    return true;
+  }
+
+  let originUrl: URL;
+  try {
+    originUrl = new URL(origin);
+  } catch {
+    return false;
+  }
+
+  const forwardedHost = request.headers.get('x-forwarded-host')?.split(',')[0]?.trim();
+  const headerHost = request.headers.get('host')?.trim();
+  let expectedHost = forwardedHost || headerHost;
+  if (!expectedHost) {
+    try {
+      expectedHost = new URL(request.url).host;
+    } catch {
+      return false;
+    }
+  }
+
+  return originUrl.host.toLowerCase() === expectedHost.toLowerCase();
 }
 
 export function checkRateLimit(
@@ -208,6 +266,7 @@ export function recordFailure(
 ): { locked: boolean; retryAfterSeconds: number; remainingAttempts: number } {
   const current = rateLimitStore.get(ip);
   if (!current || nowMs - current.firstFailureAt > LOCKOUT_WINDOW_MS) {
+    pruneRateLimitStore(nowMs);
     rateLimitStore.set(ip, {
       failures: 1,
       firstFailureAt: nowMs,
