@@ -1,5 +1,13 @@
 import React from 'react';
-import { Code2, FileText, GraduationCap, Sparkles } from 'lucide-react';
+import {
+  BarChart3,
+  Code2,
+  FileText,
+  GitBranch,
+  GraduationCap,
+  Image as ImageIcon,
+  Sparkles,
+} from 'lucide-react';
 import { ChatMode } from '../types/aurora';
 import { AuroraOrb } from './AuroraOrb';
 
@@ -21,8 +29,8 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({ onSelectPreset }) => {
           How can Aurora help you today?
         </h1>
         <p className="welcome-sub">
-          Stream answers with live Google Search grounding, search 16+ academic databases,
-          or launch Deep Research to generate interactive HTML slide decks, dashboards, and PDFs.
+          Stream answers with live Google Search grounding, embed AI images, interactive charts,
+          and Mermaid flowcharts inline, or launch Deep Research to compile slide decks, dashboards, and PDFs.
         </p>
       </div>
 
@@ -113,6 +121,53 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({ onSelectPreset }) => {
               Attach PDFs, images, code, or audio for native multimodal analysis.
             </div>
           </div>
+        </button>
+      </div>
+
+      <div className="welcome-visual-chips">
+        <button
+          type="button"
+          className="visual-quick-chip"
+          onClick={() =>
+            onSelectPreset({
+              mode: 'image',
+              prompt:
+                'A luminous glass observatory perched above misty alpine clouds under a vivid cyan-and-violet aurora borealis, cinematic photography, ultra-detailed',
+            })
+          }
+        >
+          <ImageIcon size={14} style={{ color: '#c4b5fd' }} />
+          <span>Generate Image</span>
+        </button>
+
+        <button
+          type="button"
+          className="visual-quick-chip"
+          onClick={() =>
+            onSelectPreset({
+              mode: 'chat',
+              prompt:
+                'Compare global electric vehicle sales by region (China, Europe, US, Rest of World) from 2022 to 2025 and embed an interactive grouped bar chart.',
+            })
+          }
+        >
+          <BarChart3 size={14} style={{ color: 'var(--accent-cyan)' }} />
+          <span>Interactive Chart</span>
+        </button>
+
+        <button
+          type="button"
+          className="visual-quick-chip"
+          onClick={() =>
+            onSelectPreset({
+              mode: 'chat',
+              prompt:
+                'Explain how OAuth 2.0 Authorization Code with PKCE works and draw a clear Mermaid sequence flowchart of every step.',
+            })
+          }
+        >
+          <GitBranch size={14} style={{ color: 'var(--accent-coral)' }} />
+          <span>Architecture Flowchart</span>
         </button>
       </div>
     </section>

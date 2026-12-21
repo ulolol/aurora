@@ -4,10 +4,13 @@ import {
   ApiSettings,
   DeepResearchAgentId,
   DeepResearchEngine,
+  ImageAspectRatio,
+  ImageModelId,
   ReportFormatChoice,
   ReportTheme,
   ThinkingLevel,
 } from '../types/aurora';
+import { IMAGE_MODEL_OPTIONS } from '../lib/imageGen';
 import { ServerKeyFlags } from '../lib/auth';
 import {
   DEFAULT_SETTINGS,
@@ -48,6 +51,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   );
   const [defaultReportTheme, setDefaultReportTheme] = useState<ReportTheme>(
     settings.defaultReportTheme
+  );
+  const [imageModel, setImageModel] = useState<ImageModelId>(
+    settings.imageModel || DEFAULT_SETTINGS.imageModel
+  );
+  const [defaultImageAspectRatio, setDefaultImageAspectRatio] = useState<ImageAspectRatio>(
+    settings.defaultImageAspectRatio || DEFAULT_SETTINGS.defaultImageAspectRatio
   );
   const [rememberKeys, setRememberKeys] = useState(settings.rememberKeys);
 
@@ -124,6 +133,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       deepResearchAgent,
       defaultReportFormat,
       defaultReportTheme,
+      imageModel,
+      defaultImageAspectRatio,
     });
     setJsonNotice({
       type: 'ok',
@@ -152,6 +163,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       deepResearchAgent,
       defaultReportFormat,
       defaultReportTheme,
+      imageModel,
+      defaultImageAspectRatio,
       rememberKeys,
     });
     onClose();
@@ -547,6 +560,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <option value="editorial-ivory">Editorial Ivory (Clean Light)</option>
             <option value="obsidian-mono">Obsidian Mono (Minimal Dark)</option>
           </select>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div className="field-group">
+            <label className="field-label" htmlFor="imageModelSelect">
+              Default Image Model
+            </label>
+            <select
+              id="imageModelSelect"
+              className="field-select"
+              value={imageModel}
+              onChange={(e) => setImageModel(e.target.value as ImageModelId)}
+            >
+              {IMAGE_MODEL_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field-group">
+            <label className="field-label" htmlFor="imageRatioSelect">
+              Default Aspect Ratio
+            </label>
+            <select
+              id="imageRatioSelect"
+              className="field-select"
+              value={defaultImageAspectRatio}
+              onChange={(e) =>
+                setDefaultImageAspectRatio(e.target.value as ImageAspectRatio)
+              }
+            >
+              <option value="auto">Auto</option>
+              <option value="1:1">1:1 (Square)</option>
+              <option value="16:9">16:9 (Widescreen)</option>
+              <option value="4:3">4:3 (Standard)</option>
+              <option value="3:2">3:2 (Photo)</option>
+              <option value="9:16">9:16 (Portrait)</option>
+              <option value="3:4">3:4 (Vertical)</option>
+            </select>
+          </div>
         </div>
 
         <label className="checkbox-row">

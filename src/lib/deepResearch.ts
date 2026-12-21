@@ -735,7 +735,7 @@ async function runHydrogenResearchPipeline(opts: {
     model: settings.model,
     thinkingLevel: 'medium',
     signal,
-    prompt: `Write an authoritative, exhaustive, well-structured Deep Research report in Markdown answering the user's request.\n\nUser Request: ${query}${attachmentContext}\n\nVerified Evidence Gathered:\n${validEvidence.join('\n\n')}\n\nSource Directory:\n${sourcesDirectory || 'Cite authoritative references inline.'}\n\nRequirements:\n- Include an Executive Summary, detailed analytical sections with headings, comparative tables where helpful, quantitative metrics, timeline milestones if applicable, and Key Takeaways.\n- Cite sources inline using markdown links [Title](url) from the Source Directory where relevant.`,
+    prompt: `Write an authoritative, exhaustive, well-structured Deep Research report in Markdown answering the user's request.\n\nUser Request: ${query}${attachmentContext}\n\nVerified Evidence Gathered:\n${validEvidence.join('\n\n')}\n\nSource Directory:\n${sourcesDirectory || 'Cite authoritative references inline.'}\n\nRequirements:\n- Include an Executive Summary, detailed analytical sections with headings, comparative tables where helpful, quantitative metrics, timeline milestones if applicable, and Key Takeaways.\n- Cite sources inline using markdown links [Title](url) from the Source Directory where relevant.\n- Where it genuinely clarifies the report, you may embed a concise \`\`\`mermaid flowchart/architecture diagram (always quote labels with parentheses/colons) or an \`\`\`aurora-chart JSON block strictly grounded in verified numbers from the evidence above.`,
     onTextChunk: (delta) => {
       draftSoFar += delta;
       onDraftChunk?.(draftSoFar);

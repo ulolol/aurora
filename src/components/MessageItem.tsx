@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import {
@@ -25,6 +25,9 @@ import { downloadTextFile, safeHttpUrl, slugifyFilename } from '../lib/generator
 import { buildSlideDeckHtml } from '../lib/generators/slideDeckGenerator';
 import { buildInteractiveReportHtml } from '../lib/generators/interactiveReportGenerator';
 import { downloadPdfReport } from '../lib/generators/pdfReportGenerator';
+import { parseReplySegments } from '../lib/replySegments';
+import { EmbeddedImageBlock } from './EmbeddedImageBlock';
+import type { LightboxItem } from './VisualLightboxModal';
 import { AuroraOrb } from './AuroraOrb';
 import {
   WAITING_GLYPH_INTERVAL_MS,
@@ -33,6 +36,9 @@ import {
   formatWaitingPhrase,
   pickRandomWaitingWord,
 } from '../lib/waitingWords';
+
+const EmbeddedChartBlock = React.lazy(() => import('./EmbeddedChartBlock'));
+const EmbeddedMermaidBlock = React.lazy(() => import('./EmbeddedMermaidBlock'));
 
 marked.setOptions({
   breaks: true,
@@ -44,6 +50,8 @@ interface MessageItemProps {
   defaultTheme: ReportTheme;
   onOpenArtifact: (report: ResearchReportData, format: ReportFormat) => void;
   onRegenerate?: () => void;
+  onRegenerateImage?: (imageKey: string) => void;
+  onOpenLightbox?: (item: LightboxItem) => void;
   onCancelResearch?: () => void;
 }
 
@@ -52,6 +60,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   defaultTheme,
   onOpenArtifact,
   onRegenerate,
+  onRegenerateImage,
+  onOpenLightbox,
   onCancelResearch,
 }) => {
   const [thoughtsOpen, setThoughtsOpen] = useState(false);
@@ -64,9 +74,27 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const progress = message.researchProgress;
   const showProgressCard =
     Boolean(progress) && progress?.phase !== 'done' && !message.reportData && !message.error;
+  const segments = useMemo(() => {
+    if (!message.content || message.role !== 'assistant') return [];
+    return parseReplySegments(message.content, message.id);
+  }, [message.content, message.id, message.role]);
+
+  const standaloneImages = useMemo(() => {
+    const all = message.generatedImages || [];
+    if (all.length === 0) return [];
+    const inlineKeys = new Set(
+      segments.filter((s) => s.type === 'image').map((s) => s.imageKey)
+    );
+    return all.filter((img) => !inlineKeys.has(img.imageKey));
+  }, [message.generatedImages, segments]);
+
+  const hasVisibleBody = Boolean(
+    message.content || (message.generatedImages && message.generatedImages.length > 0)
+  );
+
   const isWaitingForText = Boolean(
     message.isStreaming &&
-      !message.content &&
+      !hasVisibleBody &&
       !message.error &&
       !message.reportData &&
       !showProgressCard
@@ -100,14 +128,20 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     };
   }, [isWaitingForText]);
 
-  const sanitizedHtml = useMemo(() => {
-    if (!message.content) return '';
-    const raw = marked.parse(message.content) as string;
-    return DOMPurify.sanitize(raw, {
+  const renderMarkdownBlock = (md: string, key: string) => {
+    const raw = marked.parse(md) as string;
+    const clean = DOMPurify.sanitize(raw, {
       ADD_ATTR: ['target', 'rel'],
       ALLOW_UNKNOWN_PROTOCOLS: false,
     });
-  }, [message.content]);
+    return (
+      <div
+        key={key}
+        className="markdown-body"
+        dangerouslySetInnerHTML={{ __html: clean }}
+      />
+    );
+  };
 
   const timeLabel = useMemo(() => {
     try {
@@ -121,12 +155,40 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   }, [message.createdAt]);
 
   if (message.role === 'user') {
+    const imageAttachments = (message.attachments || []).filter(
+      (att) => att.mimeType.startsWith('image/') && att.base64
+    );
+    const otherAttachments = (message.attachments || []).filter(
+      (att) => !(att.mimeType.startsWith('image/') && att.base64)
+    );
     return (
       <div className="message-row user">
         <div className="user-bubble-wrap">
-          {message.attachments && message.attachments.length > 0 && (
+          {imageAttachments.length > 0 && (
+            <div className="user-image-thumbs">
+              {imageAttachments.map((att) => (
+                <img
+                  key={att.id}
+                  src={`data:${att.mimeType};base64,${att.base64}`}
+                  alt={att.name}
+                  title={att.name}
+                  className="user-image-thumb"
+                  onClick={() =>
+                    onOpenLightbox?.({
+                      kind: 'image',
+                      title: att.name,
+                      src: `data:${att.mimeType};base64,${att.base64}`,
+                      downloadName: att.name,
+                      mimeType: att.mimeType,
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
+          {otherAttachments.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
-              {message.attachments.map((att) => (
+              {otherAttachments.map((att) => (
                 <span key={att.id} className="attachment-chip">
                   <Paperclip size={12} />
                   <span>{att.name}</span>
@@ -142,6 +204,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             )}
             {message.mode === 'academic' && (
               <span style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>Academic</span>
+            )}
+            {message.mode === 'image' && (
+              <span style={{ color: '#c4b5fd', fontWeight: 600 }}>Image</span>
             )}
             <span>{timeLabel}</span>
           </div>
@@ -280,7 +345,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           </div>
         )}
 
-        {(!showProgressCard || message.content || message.thoughts || message.error) && (
+        {(!showProgressCard || hasVisibleBody || message.thoughts || message.error) && (
           <div className="assistant-card">
             {message.statusText && message.isStreaming && !message.reportData && (
               <div
@@ -321,11 +386,87 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
                 <div style={{ fontSize: 13.5, lineHeight: 1.5 }}>{message.error}</div>
               </div>
-            ) : message.content ? (
-              <div
-                className="markdown-body"
-                dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
-              />
+            ) : hasVisibleBody ? (
+              <div className="reply-segments-stack">
+                {segments.map((seg) => {
+                  if (seg.type === 'markdown') {
+                    return renderMarkdownBlock(seg.content, seg.id);
+                  }
+                  if (seg.type === 'chart') {
+                    return (
+                      <Suspense
+                        key={seg.id}
+                        fallback={
+                          <div className="aurora-media-card">
+                            <div className="aurora-media-shimmer" style={{ height: 220 }}>
+                              <span>Loading interactive chart engine...</span>
+                            </div>
+                          </div>
+                        }
+                      >
+                        <EmbeddedChartBlock
+                          spec={seg.spec}
+                          rawJson={seg.rawJson}
+                          parseError={seg.parseError}
+                          isComplete={seg.isComplete}
+                          onOpenLightbox={onOpenLightbox}
+                        />
+                      </Suspense>
+                    );
+                  }
+                  if (seg.type === 'mermaid') {
+                    return (
+                      <Suspense
+                        key={seg.id}
+                        fallback={
+                          <div className="aurora-media-card">
+                            <div className="aurora-media-shimmer" style={{ height: 180 }}>
+                              <span>Loading diagram engine...</span>
+                            </div>
+                          </div>
+                        }
+                      >
+                        <EmbeddedMermaidBlock
+                          code={seg.code}
+                          isComplete={seg.isComplete}
+                          onOpenLightbox={onOpenLightbox}
+                        />
+                      </Suspense>
+                    );
+                  }
+                  const matchedAsset = message.generatedImages?.find(
+                    (img) => img.imageKey === seg.imageKey
+                  );
+                  return (
+                    <EmbeddedImageBlock
+                      key={seg.id}
+                      asset={matchedAsset}
+                      spec={seg.spec}
+                      isStreamingBlock={!seg.isComplete}
+                      parseError={seg.parseError}
+                      rawJson={seg.rawJson}
+                      onRegenerate={
+                        onRegenerateImage
+                          ? () => onRegenerateImage(seg.imageKey)
+                          : undefined
+                      }
+                      onOpenLightbox={onOpenLightbox}
+                    />
+                  );
+                })}
+                {standaloneImages.map((img) => (
+                  <EmbeddedImageBlock
+                    key={img.id}
+                    asset={img}
+                    onRegenerate={
+                      onRegenerateImage
+                        ? () => onRegenerateImage(img.imageKey)
+                        : undefined
+                    }
+                    onOpenLightbox={onOpenLightbox}
+                  />
+                ))}
+              </div>
             ) : (
               message.isStreaming && (
                 <div className="waiting-status-line" aria-live="polite">

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowUp,
   GraduationCap,
+  Image as ImageIcon,
   MessageSquare,
   Mic,
   MicOff,
@@ -9,15 +10,19 @@ import {
   Plus,
   Sparkles,
   Square,
+  Wand2,
   X,
 } from 'lucide-react';
 import {
   Attachment,
   ChatMode,
   DeepResearchEngine,
+  ImageAspectRatio,
+  ImageModelId,
   ReportFormatChoice,
   ThinkingLevel,
 } from '../types/aurora';
+import { IMAGE_MODEL_OPTIONS } from '../lib/imageGen';
 import { formatBytes } from '../lib/storage';
 import { AuroraOrb } from './AuroraOrb';
 
@@ -45,6 +50,13 @@ interface ComposerProps {
   onDeepResearchEngineChange: (engine: DeepResearchEngine) => void;
   reportFormatChoice: ReportFormatChoice;
   onReportFormatChoiceChange: (choice: ReportFormatChoice) => void;
+  imageModel: ImageModelId;
+  onImageModelChange: (model: ImageModelId) => void;
+  imageAspectRatio: ImageAspectRatio;
+  onImageAspectRatioChange: (ratio: ImageAspectRatio) => void;
+  canEditLastImage: boolean;
+  editLastImage: boolean;
+  onToggleEditLastImage: () => void;
   attachments: Attachment[];
   onAddAttachments: (files: Attachment[]) => void;
   onRemoveAttachment: (id: string) => void;
@@ -68,6 +80,13 @@ export const Composer: React.FC<ComposerProps> = ({
   onDeepResearchEngineChange,
   reportFormatChoice,
   onReportFormatChoiceChange,
+  imageModel,
+  onImageModelChange,
+  imageAspectRatio,
+  onImageAspectRatioChange,
+  canEditLastImage,
+  editLastImage,
+  onToggleEditLastImage,
   attachments,
   onAddAttachments,
   onRemoveAttachment,
@@ -165,7 +184,15 @@ export const Composer: React.FC<ComposerProps> = ({
 
   return (
     <div className="composer-outer">
-      <div className={`composer-dock ${mode === 'deep-research' ? 'research-active' : ''}`}>
+      <div
+        className={`composer-dock ${
+          mode === 'deep-research'
+            ? 'research-active'
+            : mode === 'image'
+              ? 'image-active'
+              : ''
+        }`}
+      >
         {attachments.length > 0 && (
           <div className="composer-attachments">
             {attachments.map((att) => (
@@ -205,7 +232,11 @@ export const Composer: React.FC<ComposerProps> = ({
                 ? 'Describe a topic for Deep Research (charts, report & slides)...'
                 : mode === 'academic'
                   ? 'Ask an academic or peer-reviewed research question...'
-                  : 'Ask anything...'
+                  : mode === 'image'
+                    ? canEditLastImage && editLastImage && attachments.length === 0
+                      ? 'Describe how to edit the last image...'
+                      : 'Describe an image to generate, or attach an image to edit...'
+                    : 'Ask anything (or request charts, flowcharts & images)...'
             }
             value={value}
             onChange={(e) => onChange(e.target.value)}
@@ -273,9 +304,73 @@ export const Composer: React.FC<ComposerProps> = ({
                 <Sparkles size={12} />
                 <span>Deep Research</span>
               </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'image'}
+                className={`mode-pill ${mode === 'image' ? 'active image' : ''}`}
+                onClick={() => onModeChange('image')}
+                disabled={isBusy}
+              >
+                <ImageIcon size={12} />
+                <span>Image</span>
+              </button>
             </div>
 
-            {mode !== 'deep-research' ? (
+            {mode === 'image' ? (
+              <>
+                <select
+                  className="composer-select"
+                  value={imageAspectRatio}
+                  onChange={(e) =>
+                    onImageAspectRatioChange(e.target.value as ImageAspectRatio)
+                  }
+                  title="Generated image aspect ratio"
+                  disabled={isBusy}
+                >
+                  <option value="auto">Ratio: Auto</option>
+                  <option value="1:1">Ratio: 1:1</option>
+                  <option value="16:9">Ratio: 16:9</option>
+                  <option value="4:3">Ratio: 4:3</option>
+                  <option value="3:2">Ratio: 3:2</option>
+                  <option value="9:16">Ratio: 9:16</option>
+                  <option value="3:4">Ratio: 3:4</option>
+                </select>
+
+                <select
+                  className="composer-select"
+                  value={imageModel}
+                  onChange={(e) => onImageModelChange(e.target.value as ImageModelId)}
+                  title="Gemini image generation model"
+                  disabled={isBusy}
+                >
+                  {IMAGE_MODEL_OPTIONS.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.shortLabel}
+                    </option>
+                  ))}
+                </select>
+
+                {canEditLastImage && attachments.length === 0 && (
+                  <button
+                    type="button"
+                    className={`mode-pill ${editLastImage ? 'active image' : ''}`}
+                    style={{
+                      border: '1px solid var(--border-glass)',
+                      background: editLastImage
+                        ? 'rgba(143, 59, 255, 0.34)'
+                        : 'rgba(255, 255, 255, 0.06)',
+                    }}
+                    onClick={onToggleEditLastImage}
+                    title="Use the last generated image as a reference for editing"
+                    disabled={isBusy}
+                  >
+                    <Wand2 size={12} />
+                    <span>Edit Last Image</span>
+                  </button>
+                )}
+              </>
+            ) : mode !== 'deep-research' ? (
               <select
                 className="composer-select"
                 value={thinkingLevel}

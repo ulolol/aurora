@@ -6,6 +6,9 @@ import {
   ChatMode,
   Conversation,
   DeepResearchEngine,
+  GeneratedImageAsset,
+  ImageAspectRatio,
+  ImageModelId,
   ReportFormat,
   ReportFormatChoice,
   ResearchReportData,
@@ -19,6 +22,14 @@ import {
 } from './lib/storage';
 import { buildConversationContents, streamGeminiChat } from './lib/gemini';
 import { runDeepResearch } from './lib/deepResearch';
+import { generateGeminiImage, ReferenceImageInput } from './lib/imageGen';
+import { extractImageDirectives } from './lib/replySegments';
+import {
+  deleteConversationImages,
+  deleteGeneratedImage,
+  getGeneratedImageBase64,
+  saveGeneratedImage,
+} from './lib/mediaStore';
 import {
   AuthExpiredError,
   AuthState,
@@ -32,6 +43,7 @@ import { MessageItem } from './components/MessageItem';
 import { Composer } from './components/Composer';
 import { SettingsModal } from './components/SettingsModal';
 import { ArtifactStudioModal } from './components/ArtifactStudioModal';
+import { LightboxItem, VisualLightboxModal } from './components/VisualLightboxModal';
 import { PinGate } from './components/PinGate';
 import { AuroraOrb } from './components/AuroraOrb';
 
@@ -60,6 +72,13 @@ export function App() {
   const [reportFormatChoice, setReportFormatChoice] = useState<ReportFormatChoice>(
     settings.defaultReportFormat
   );
+  const [imageModel, setImageModel] = useState<ImageModelId>(
+    settings.imageModel || 'gemini-3.1-flash-image-preview'
+  );
+  const [imageAspectRatio, setImageAspectRatio] = useState<ImageAspectRatio>(
+    settings.defaultImageAspectRatio || 'auto'
+  );
+  const [editLastImage, setEditLastImage] = useState<boolean>(true);
 
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -67,6 +86,7 @@ export function App() {
 
   const [studioReport, setStudioReport] = useState<ResearchReportData | null>(null);
   const [studioFormat, setStudioFormat] = useState<ReportFormat>('slides');
+  const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -76,6 +96,23 @@ export function App() {
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeId) ?? null,
     [conversations, activeId]
+  );
+
+  const findLatestReadyImage = (
+    messages: ChatMessage[]
+  ): GeneratedImageAsset | null => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const imgs = messages[i].generatedImages || [];
+      for (let j = imgs.length - 1; j >= 0; j--) {
+        if (imgs[j].status === 'ready') return imgs[j];
+      }
+    }
+    return null;
+  };
+
+  const canEditLastImage = useMemo(
+    () => Boolean(activeConversation && findLatestReadyImage(activeConversation.messages)),
+    [activeConversation]
   );
 
   useEffect(() => {
@@ -103,6 +140,8 @@ export function App() {
     setThinkingLevel(next.thinkingLevel);
     setDeepResearchEngine(next.deepResearchEngine);
     setReportFormatChoice(next.defaultReportFormat);
+    setImageModel(next.imageModel);
+    setImageAspectRatio(next.defaultImageAspectRatio);
     saveSettings(next);
   };
 
@@ -115,6 +154,7 @@ export function App() {
   };
 
   const handleDeleteConversation = (id: string) => {
+    void deleteConversationImages(id);
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeId === id) {
       setActiveId(null);
@@ -162,6 +202,268 @@ export function App() {
     });
   };
 
+  const generateAndPersistInlineImages = async (opts: {
+    convId: string;
+    msgId: string;
+    markdown: string;
+    userAttachments: Attachment[];
+    signal: AbortSignal;
+  }) => {
+    const { convId, msgId, markdown, userAttachments, signal } = opts;
+    const directives = extractImageDirectives(markdown, msgId);
+    if (directives.length === 0) return;
+
+    const imageAttachments: ReferenceImageInput[] = userAttachments
+      .filter((att) => att.mimeType.startsWith('image/') && att.base64)
+      .map((att) => ({
+        mimeType: att.mimeType,
+        base64: att.base64!,
+      }));
+
+    const initialAssets: GeneratedImageAsset[] = directives.map((d, idx) => ({
+      id: `${msgId}-img-${idx}-${Date.now()}`,
+      imageKey: d.imageKey,
+      prompt: d.spec.prompt,
+      caption: d.spec.caption,
+      aspectRatio: d.spec.aspectRatio || imageAspectRatio,
+      status: 'generating',
+      createdAt: Date.now() + idx,
+      usedReferenceImage: Boolean(d.spec.useAttachedImage && imageAttachments.length > 0),
+    }));
+
+    updateAssistantMessage(convId, msgId, (m) => ({
+      ...m,
+      statusText:
+        directives.length === 1
+          ? 'Generating embedded image...'
+          : `Generating ${directives.length} embedded images...`,
+      generatedImages: initialAssets,
+    }));
+
+    const runOne = async (idx: number) => {
+      const directive = directives[idx];
+      const asset = initialAssets[idx];
+      const useRefs = Boolean(
+        directive.spec.useAttachedImage && imageAttachments.length > 0
+      );
+
+      try {
+        const res = await generateGeminiImage({
+          apiKey: settings.geminiKey,
+          useServerProxy: useServerGeminiProxy,
+          model: imageModel,
+          prompt: directive.spec.prompt,
+          aspectRatio: directive.spec.aspectRatio || imageAspectRatio,
+          referenceImages: useRefs ? imageAttachments : [],
+          signal,
+        });
+
+        await saveGeneratedImage({
+          id: asset.id,
+          conversationId: convId,
+          mimeType: res.mimeType,
+          base64: res.base64,
+        });
+
+        updateAssistantMessage(convId, msgId, (m) => ({
+          ...m,
+          generatedImages: (m.generatedImages || []).map((img) =>
+            img.imageKey === asset.imageKey
+              ? {
+                  ...img,
+                  mimeType: res.mimeType,
+                  modelUsed: res.modelUsed,
+                  status: 'ready',
+                  error: undefined,
+                  usedReferenceImage: useRefs,
+                  createdAt: Date.now(),
+                }
+              : img
+          ),
+        }));
+      } catch (err) {
+        if (err instanceof AuthExpiredError) {
+          throw err;
+        }
+        const isAbort = err instanceof DOMException && err.name === 'AbortError';
+        updateAssistantMessage(convId, msgId, (m) => ({
+          ...m,
+          generatedImages: (m.generatedImages || []).map((img) =>
+            img.imageKey === asset.imageKey
+              ? {
+                  ...img,
+                  status: 'error',
+                  error: isAbort
+                    ? 'Image generation cancelled.'
+                    : err instanceof Error
+                      ? err.message
+                      : 'Image generation failed.',
+                }
+              : img
+          ),
+        }));
+      }
+    };
+
+    const concurrency = Math.min(2, directives.length);
+    let cursor = 0;
+    const workers = Array.from({ length: concurrency }, async () => {
+      while (cursor < directives.length && !signal.aborted) {
+        const nextIdx = cursor++;
+        await runOne(nextIdx);
+      }
+    });
+    await Promise.all(workers);
+  };
+
+  const handleRegenerateImage = async (
+    convId: string,
+    msgId: string,
+    imageKey: string
+  ) => {
+    if (isBusy || !hasGeminiAccess) {
+      if (!hasGeminiAccess) setSettingsOpen(true);
+      return;
+    }
+
+    const conv = conversations.find((c) => c.id === convId);
+    const msgIdx = conv?.messages.findIndex((m) => m.id === msgId) ?? -1;
+    if (!conv || msgIdx === -1) return;
+
+    const msg = conv.messages[msgIdx];
+    const existingAsset = msg.generatedImages?.find((img) => img.imageKey === imageKey);
+    const directives = extractImageDirectives(msg.content, msg.id);
+    const matchingDirective = directives.find((d) => d.imageKey === imageKey);
+
+    const prompt = existingAsset?.prompt || matchingDirective?.spec.prompt || '';
+    if (!prompt) return;
+
+    const aspectRatio =
+      existingAsset?.aspectRatio ||
+      matchingDirective?.spec.aspectRatio ||
+      imageAspectRatio;
+    const caption = existingAsset?.caption || matchingDirective?.spec.caption;
+
+    const prevUserMsg =
+      msgIdx > 0 && conv.messages[msgIdx - 1].role === 'user'
+        ? conv.messages[msgIdx - 1]
+        : null;
+    const userImageRefs: ReferenceImageInput[] = (prevUserMsg?.attachments || [])
+      .filter((att) => att.mimeType.startsWith('image/') && att.base64)
+      .map((att) => ({
+        mimeType: att.mimeType,
+        base64: att.base64!,
+      }));
+
+    let referenceImages: ReferenceImageInput[] = [];
+    if (existingAsset?.usedReferenceImage || matchingDirective?.spec.useAttachedImage) {
+      if (userImageRefs.length > 0) {
+        referenceImages = userImageRefs;
+      } else if (msgIdx > 0) {
+        const priorReady = findLatestReadyImage(conv.messages.slice(0, msgIdx));
+        if (priorReady) {
+          const priorData = await getGeneratedImageBase64(priorReady.id);
+          if (priorData) referenceImages = [priorData];
+        }
+      }
+    }
+
+    if (existingAsset) {
+      await deleteGeneratedImage(existingAsset.id);
+    }
+
+    const newAssetId = `${msgId}-${imageKey}-${Date.now()}`;
+    const pendingAsset: GeneratedImageAsset = {
+      id: newAssetId,
+      imageKey,
+      prompt,
+      caption,
+      aspectRatio,
+      status: 'generating',
+      createdAt: Date.now(),
+      usedReferenceImage: referenceImages.length > 0,
+    };
+
+    updateAssistantMessage(convId, msgId, (m) => {
+      const list = m.generatedImages || [];
+      const found = list.some((i) => i.imageKey === imageKey);
+      return {
+        ...m,
+        generatedImages: found
+          ? list.map((i) => (i.imageKey === imageKey ? pendingAsset : i))
+          : [...list, pendingAsset],
+      };
+    });
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setIsBusy(true);
+
+    try {
+      const res = await generateGeminiImage({
+        apiKey: settings.geminiKey,
+        useServerProxy: useServerGeminiProxy,
+        model: imageModel,
+        prompt,
+        aspectRatio,
+        referenceImages,
+        signal: controller.signal,
+      });
+
+      await saveGeneratedImage({
+        id: newAssetId,
+        conversationId: convId,
+        mimeType: res.mimeType,
+        base64: res.base64,
+      });
+
+      updateAssistantMessage(convId, msgId, (m) => ({
+        ...m,
+        generatedImages: (m.generatedImages || []).map((img) =>
+          img.imageKey === imageKey
+            ? {
+                ...img,
+                id: newAssetId,
+                mimeType: res.mimeType,
+                modelUsed: res.modelUsed,
+                status: 'ready',
+                error: undefined,
+                usedReferenceImage: referenceImages.length > 0,
+                createdAt: Date.now(),
+              }
+            : img
+        ),
+      }));
+    } catch (err) {
+      if (err instanceof AuthExpiredError) {
+        setAuthState({
+          status: 'locked',
+          serverKeys: { gemini: false, tavily: false },
+        });
+      }
+      const isAbort = err instanceof DOMException && err.name === 'AbortError';
+      updateAssistantMessage(convId, msgId, (m) => ({
+        ...m,
+        generatedImages: (m.generatedImages || []).map((img) =>
+          img.imageKey === imageKey
+            ? {
+                ...img,
+                status: 'error',
+                error: isAbort
+                  ? 'Image regeneration cancelled.'
+                  : err instanceof Error
+                    ? err.message
+                    : 'Failed to regenerate image.',
+              }
+            : img
+        ),
+      }));
+    } finally {
+      abortRef.current = null;
+      setIsBusy(false);
+    }
+  };
+
   const executePrompt = async (
     promptText: string,
     promptAttachments: Attachment[],
@@ -195,7 +497,9 @@ export function App() {
       statusText:
         mode === 'deep-research'
           ? 'Initializing Deep Research...'
-          : 'Connecting to AuroraAI...',
+          : mode === 'image'
+            ? 'Generating image with Aurora...'
+            : 'Connecting to AuroraAI...',
       createdAt: now + 1,
       mode,
       preferredFormat: reportFormatChoice,
@@ -236,7 +540,84 @@ export function App() {
     setIsBusy(true);
 
     try {
-      if (mode === 'deep-research') {
+      if (mode === 'image') {
+        const directImageRefs: ReferenceImageInput[] = promptAttachments
+          .filter((att) => att.mimeType.startsWith('image/') && att.base64)
+          .map((att) => ({
+            mimeType: att.mimeType,
+            base64: att.base64!,
+          }));
+
+        let referenceImages = directImageRefs;
+        if (referenceImages.length === 0 && editLastImage) {
+          const priorReady = findLatestReadyImage(baseHistory);
+          if (priorReady) {
+            const priorData = await getGeneratedImageBase64(priorReady.id);
+            if (priorData) {
+              referenceImages = [priorData];
+            }
+          }
+        }
+
+        const imageKey = `${botMsgId}-img-0`;
+        const assetId = `${botMsgId}-img-0-${Date.now()}`;
+        const usedReferenceImage = referenceImages.length > 0;
+
+        updateAssistantMessage(convId, botMsgId, (m) => ({
+          ...m,
+          statusText: usedReferenceImage
+            ? 'Editing image with Aurora...'
+            : 'Generating image with Aurora...',
+          generatedImages: [
+            {
+              id: assetId,
+              imageKey,
+              prompt: promptText,
+              aspectRatio: imageAspectRatio,
+              status: 'generating',
+              createdAt: Date.now(),
+              usedReferenceImage,
+            },
+          ],
+        }));
+
+        const res = await generateGeminiImage({
+          apiKey: settings.geminiKey,
+          useServerProxy: useServerGeminiProxy,
+          model: imageModel,
+          prompt: promptText,
+          aspectRatio: imageAspectRatio,
+          referenceImages,
+          signal: controller.signal,
+        });
+
+        await saveGeneratedImage({
+          id: assetId,
+          conversationId: convId,
+          mimeType: res.mimeType,
+          base64: res.base64,
+        });
+
+        updateAssistantMessage(convId, botMsgId, (m) => ({
+          ...m,
+          isStreaming: false,
+          statusText: undefined,
+          content: res.text || '',
+          generatedImages: [
+            {
+              id: assetId,
+              imageKey,
+              prompt: promptText,
+              aspectRatio: imageAspectRatio,
+              mimeType: res.mimeType,
+              modelUsed: res.modelUsed,
+              status: 'ready',
+              createdAt: Date.now(),
+              usedReferenceImage,
+            },
+          ],
+        }));
+      } else if (mode === 'deep-research') {
         const reportData = await runDeepResearch({
           query: promptText,
           academicFocus: academicDeepResearch,
@@ -263,11 +644,24 @@ export function App() {
 
         updateAssistantMessage(convId, botMsgId, (m) => ({
           ...m,
-          isStreaming: false,
           statusText: undefined,
           content: reportData.rawMarkdown,
           citations: reportData.sources,
           reportData,
+        }));
+
+        await generateAndPersistInlineImages({
+          convId,
+          msgId: botMsgId,
+          markdown: reportData.rawMarkdown,
+          userAttachments: promptAttachments,
+          signal: controller.signal,
+        });
+
+        updateAssistantMessage(convId, botMsgId, (m) => ({
+          ...m,
+          isStreaming: false,
+          statusText: undefined,
         }));
 
         if (reportFormatChoice !== 'ask') {
@@ -319,14 +713,29 @@ export function App() {
           },
         });
 
+        const finalText = result.text || 'Response completed.';
+
+        updateAssistantMessage(convId, botMsgId, (m) => ({
+          ...m,
+          statusText: undefined,
+          content: finalText,
+          thoughts: result.thoughts || m.thoughts,
+          citations: result.citations,
+          rawTurns: result.rawTurns,
+        }));
+
+        await generateAndPersistInlineImages({
+          convId,
+          msgId: botMsgId,
+          markdown: finalText,
+          userAttachments: promptAttachments,
+          signal: controller.signal,
+        });
+
         updateAssistantMessage(convId, botMsgId, (m) => ({
           ...m,
           isStreaming: false,
           statusText: undefined,
-          content: result.text || m.content || 'Response completed.',
-          thoughts: result.thoughts || m.thoughts,
-          citations: result.citations,
-          rawTurns: result.rawTurns,
         }));
       }
     } catch (err) {
@@ -341,11 +750,27 @@ export function App() {
         ...m,
         isStreaming: false,
         statusText: undefined,
-        error: isAbort
-          ? 'Generation stopped by user.'
-          : err instanceof Error
-            ? err.message
-            : 'Unexpected error while calling Aurora API.',
+        generatedImages: m.generatedImages?.map((img) =>
+          img.status === 'generating'
+            ? {
+                ...img,
+                status: 'error',
+                error: isAbort
+                  ? 'Generation stopped by user.'
+                  : err instanceof Error
+                    ? err.message
+                    : 'Image generation failed.',
+              }
+            : img
+        ),
+        error:
+          m.generatedImages && m.generatedImages.length > 0 && !m.content
+            ? undefined
+            : isAbort
+              ? 'Generation stopped by user.'
+              : err instanceof Error
+                ? err.message
+                : 'Unexpected error while calling Aurora API.',
       }));
     } finally {
       abortRef.current = null;
@@ -495,6 +920,17 @@ export function App() {
                         ? () => handleRegenerate(idx)
                         : undefined
                     }
+                    onRegenerateImage={
+                      msg.role === 'assistant' && !isBusy
+                        ? (imageKey) =>
+                            void handleRegenerateImage(
+                              activeConversation.id,
+                              msg.id,
+                              imageKey
+                            )
+                        : undefined
+                    }
+                    onOpenLightbox={(item) => setLightboxItem(item)}
                     onCancelResearch={msg.isStreaming ? handleStop : undefined}
                   />
                 ))}
@@ -516,6 +952,13 @@ export function App() {
           onDeepResearchEngineChange={setDeepResearchEngine}
           reportFormatChoice={reportFormatChoice}
           onReportFormatChoiceChange={setReportFormatChoice}
+          imageModel={imageModel}
+          onImageModelChange={setImageModel}
+          imageAspectRatio={imageAspectRatio}
+          onImageAspectRatioChange={setImageAspectRatio}
+          canEditLastImage={canEditLastImage}
+          editLastImage={editLastImage}
+          onToggleEditLastImage={() => setEditLastImage((v) => !v)}
           attachments={attachments}
           onAddAttachments={(files) => setAttachments((prev) => [...prev, ...files])}
           onRemoveAttachment={(id) =>
@@ -543,6 +986,11 @@ export function App() {
         initialFormat={studioFormat}
         initialTheme={settings.defaultReportTheme}
         onClose={() => setStudioReport(null)}
+      />
+
+      <VisualLightboxModal
+        item={lightboxItem}
+        onClose={() => setLightboxItem(null)}
       />
     </div>
   );

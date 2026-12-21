@@ -13,6 +13,20 @@ import { ACADEMIC_DOMAINS, tavilySearch } from './tavily';
 
 export const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
+export const VISUAL_EMBEDDING_INSTRUCTIONS = `
+
+You can embed rich interactive visuals directly inside your Markdown replies using these fenced blocks:
+
+1. **Flowcharts & Diagrams** — use \`\`\`mermaid whenever explaining processes, workflows, architectures, sequences, state machines, ER schemas, timelines, or mindmaps.
+   - Always double-quote node labels that contain parentheses, brackets, quotes, slashes, or colons (e.g., \`A["Step 1: Parse (JSON)"] --> B["Validate"]\`).
+2. **Interactive Data Charts** — use \`\`\`aurora-chart with valid JSON whenever comparing numbers, trends, benchmarks, or distributions (only use real/grounded figures; never invent data).
+   - Schema: \`{"type":"bar|horizontal-bar|grouped-bar|line|area|donut|pie|radar|scatter","title":"...","subtitle":"...","unit":"...","labels":["A","B"],"series":[{"name":"Series 1","values":[10,20]}],"sourceNote":"..."}\`
+   - For \`scatter\`, use \`"points":[{"name":"Group A","data":[{"x":1,"y":2,"label":"Item"}]}]\`.
+3. **AI-Generated Images & Edits** — use \`\`\`aurora-image with valid JSON whenever the user asks to generate, draw, illustrate, design, visualize, or edit an image.
+   - Schema: \`{"prompt":"detailed vivid image prompt","aspectRatio":"16:9|1:1|4:3|3:2|9:16|3:4","caption":"short caption","useAttachedImage":false}\`
+   - Set \`"useAttachedImage": true\` when editing or transforming an image the user attached.
+   - Never fabricate external image URLs or output raw base64 data.`;
+
 export interface BuildGeminiPayloadOptions {
   contents: GeminiContent[];
   thinkingLevel: ThinkingLevel;
@@ -303,9 +317,9 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
   const systemInstruction =
     mode === 'academic'
       ? hasTavilyKey
-        ? 'You are Aurora, a scientific and academic research assistant. Prefer calling `academic_search` for scholarly literature, peer-reviewed papers, and citations across ArXiv, PubMed, IEEE, ACM, Nature, Springer, and related academic sources. Cite sources clearly with markdown links.'
-        : `You are Aurora, a scientific and academic research assistant. Use Google Search grounding to prioritize peer-reviewed studies and authoritative repositories (${ACADEMIC_DOMAINS.slice(0, 8).join(', ')}, etc.). Cite sources cleanly with links.`
-      : 'You are AuroraAI, an insightful, modern AI assistant. Use Google Search grounding when current facts or verification are needed, format responses cleanly with Markdown, and include source links when citing web data.';
+        ? `You are Aurora, a scientific and academic research assistant. Prefer calling \`academic_search\` for scholarly literature, peer-reviewed papers, and citations across ArXiv, PubMed, IEEE, ACM, Nature, Springer, and related academic sources. Cite sources clearly with markdown links.${VISUAL_EMBEDDING_INSTRUCTIONS}`
+        : `You are Aurora, a scientific and academic research assistant. Use Google Search grounding to prioritize peer-reviewed studies and authoritative repositories (${ACADEMIC_DOMAINS.slice(0, 8).join(', ')}, etc.). Cite sources cleanly with links.${VISUAL_EMBEDDING_INSTRUCTIONS}`
+      : `You are AuroraAI, an insightful, modern AI assistant. Use Google Search grounding when current facts or verification are needed, format responses cleanly with Markdown, and include source links when citing web data.${VISUAL_EMBEDDING_INSTRUCTIONS}`;
 
   const workingHistory: GeminiContent[] = [...contents];
   const producedTurns: GeminiContent[] = [];
