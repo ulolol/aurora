@@ -10,7 +10,21 @@ export type ReportFormat = 'slides' | 'report' | 'pdf';
 export type ReportFormatChoice = 'ask' | ReportFormat;
 export type ReportTheme = 'aurora-cobalt' | 'editorial-ivory' | 'obsidian-mono';
 
-export type ChatMode = 'chat' | 'academic' | 'deep-research';
+export type ChatMode = 'chat' | 'academic' | 'deep-research' | 'image';
+
+export type ImageModelId =
+  | 'gemini-3.1-flash-image-preview'
+  | 'gemini-3-pro-image-preview'
+  | 'gemini-2.5-flash-image';
+
+export type ImageAspectRatio =
+  | 'auto'
+  | '1:1'
+  | '16:9'
+  | '4:3'
+  | '3:2'
+  | '9:16'
+  | '3:4';
 
 export interface ApiSettings {
   geminiKey: string;
@@ -22,6 +36,8 @@ export interface ApiSettings {
   rememberKeys: boolean;
   defaultReportFormat: ReportFormatChoice;
   defaultReportTheme: ReportTheme;
+  imageModel: ImageModelId;
+  defaultImageAspectRatio: ImageAspectRatio;
 }
 
 export interface Attachment {
@@ -40,6 +56,52 @@ export interface Citation {
 }
 
 export type ChartType = 'bar' | 'horizontal-bar' | 'line' | 'donut' | 'grouped-bar';
+
+export type InlineChartType = ChartType | 'area' | 'pie' | 'radar' | 'scatter';
+
+export interface ScatterPoint {
+  x: number;
+  y: number;
+  label?: string;
+}
+
+export interface ScatterSeries {
+  name: string;
+  color?: string;
+  data: ScatterPoint[];
+}
+
+export interface InlineChartSpec {
+  type: InlineChartType;
+  title: string;
+  subtitle?: string;
+  unit?: string;
+  labels?: string[];
+  series?: ChartSeries[];
+  points?: ScatterSeries[];
+  sourceNote?: string;
+}
+
+export interface InlineImageSpec {
+  prompt: string;
+  aspectRatio?: ImageAspectRatio;
+  caption?: string;
+  useAttachedImage?: boolean;
+}
+
+export interface GeneratedImageAsset {
+  id: string;
+  imageKey: string;
+  prompt: string;
+  caption?: string;
+  aspectRatio?: ImageAspectRatio;
+  mimeType?: string;
+  modelUsed?: string;
+  status: 'generating' | 'ready' | 'error';
+  error?: string;
+  createdAt: number;
+  usedReferenceImage?: boolean;
+}
 
 export interface ChartSeries {
   name: string;
@@ -129,6 +191,10 @@ export interface GeminiPart {
     mime_type: string;
     data: string;
   };
+  inlineData?: {
+    mimeType: string;
+    data: string;
+  };
   functionCall?: {
     id?: string;
     name: string;
@@ -159,6 +225,7 @@ export interface ChatMessage {
   researchProgress?: ResearchProgress;
   reportData?: ResearchReportData;
   preferredFormat?: ReportFormatChoice;
+  generatedImages?: GeneratedImageAsset[];
   isStreaming?: boolean;
   error?: string;
   /** Raw Gemini API turns produced for this message chain to preserve thoughtSignature across turns */

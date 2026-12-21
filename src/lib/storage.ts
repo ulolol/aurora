@@ -1,7 +1,29 @@
-import { ApiSettings, Conversation } from '../types/aurora';
+import {
+  ApiSettings,
+  Conversation,
+  GeneratedImageAsset,
+  ImageAspectRatio,
+  ImageModelId,
+} from '../types/aurora';
 
 const CONVERSATIONS_KEY = 'aurora_v2_conversations';
 const SETTINGS_KEY = 'aurora_v2_settings';
+
+export const VALID_IMAGE_MODELS: ImageModelId[] = [
+  'gemini-3.1-flash-image-preview',
+  'gemini-3-pro-image-preview',
+  'gemini-2.5-flash-image',
+];
+
+export const VALID_IMAGE_ASPECT_RATIOS: ImageAspectRatio[] = [
+  'auto',
+  '1:1',
+  '16:9',
+  '4:3',
+  '3:2',
+  '9:16',
+  '3:4',
+];
 
 export const DEFAULT_SETTINGS: ApiSettings = {
   geminiKey: '',
@@ -13,6 +35,8 @@ export const DEFAULT_SETTINGS: ApiSettings = {
   rememberKeys: true,
   defaultReportFormat: 'ask',
   defaultReportTheme: 'aurora-cobalt',
+  imageModel: 'gemini-3.1-flash-image-preview',
+  defaultImageAspectRatio: 'auto',
 };
 
 export function loadSettings(): ApiSettings {
@@ -20,10 +44,20 @@ export function loadSettings(): ApiSettings {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<ApiSettings>;
+    const imageModel = VALID_IMAGE_MODELS.includes(parsed.imageModel as ImageModelId)
+      ? (parsed.imageModel as ImageModelId)
+      : DEFAULT_SETTINGS.imageModel;
+    const defaultImageAspectRatio = VALID_IMAGE_ASPECT_RATIOS.includes(
+      parsed.defaultImageAspectRatio as ImageAspectRatio
+    )
+      ? (parsed.defaultImageAspectRatio as ImageAspectRatio)
+      : DEFAULT_SETTINGS.defaultImageAspectRatio;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       model: DEFAULT_SETTINGS.model,
+      imageModel,
+      defaultImageAspectRatio,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -93,6 +127,29 @@ export function parseKeysJson(rawText: string): { geminiKey: string; tavilyKey: 
   return { geminiKey, tavilyKey };
 }
 
+function sanitizeGeneratedImageAsset(
+  asset: GeneratedImageAsset
+): GeneratedImageAsset {
+  const isInterrupted = asset.status === 'generating';
+  return {
+    id: asset.id,
+    imageKey: asset.imageKey,
+    prompt: asset.prompt,
+    ...(asset.caption ? { caption: asset.caption } : {}),
+    ...(asset.aspectRatio ? { aspectRatio: asset.aspectRatio } : {}),
+    ...(asset.mimeType ? { mimeType: asset.mimeType } : {}),
+    ...(asset.modelUsed ? { modelUsed: asset.modelUsed } : {}),
+    status: isInterrupted ? 'error' : asset.status,
+    ...(isInterrupted
+      ? { error: 'Generation was interrupted before completion.' }
+      : asset.error
+        ? { error: asset.error }
+        : {}),
+    createdAt: asset.createdAt,
+    ...(asset.usedReferenceImage ? { usedReferenceImage: true } : {}),
+  };
+}
+
 function sanitizeConversationForStorage(conv: Conversation): Conversation {
   return {
     ...conv,
@@ -107,15 +164,21 @@ function sanitizeConversationForStorage(conv: Conversation): Conversation {
           mimeType: att.mimeType,
           size: att.size,
         })),
-        // Strip inline_data base64 inside rawTurns as well and normalize legacy roles
+        // Keep only lightweight metadata for generated images (blobs live in IndexedDB)
+        generatedImages: m.generatedImages?.map(sanitizeGeneratedImageAsset),
+        // Strip inline_data / inlineData base64 inside rawTurns as well and normalize legacy roles
         rawTurns: m.rawTurns?.map((turn) => ({
           ...turn,
           role: turn.role === 'model' ? 'model' : 'user',
-          parts: turn.parts.map((part) =>
-            part.inline_data
-              ? { text: `[Attached file: ${part.inline_data.mime_type}]` }
-              : part
-          ),
+          parts: turn.parts.map((part) => {
+            if (part.inline_data) {
+              return { text: `[Attached file: ${part.inline_data.mime_type}]` };
+            }
+            if (part.inlineData) {
+              return { text: `[Attached file: ${part.inlineData.mimeType}]` };
+            }
+            return part;
+          }),
         })),
       })),
   };

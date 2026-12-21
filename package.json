@@ -12,11 +12,14 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "chart.js": "^4.6.3",
     "dompurify": "^3.2.4",
     "html2pdf.js": "^0.10.3",
     "lucide-react": "^0.475.0",
     "marked": "^15.0.7",
+    "mermaid": "^13.0.0",
     "react": "^19.0.0",
+    "react-chartjs-2": "^6.0.2",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
