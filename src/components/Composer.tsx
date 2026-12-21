@@ -280,7 +280,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 className="composer-select"
                 value={thinkingLevel}
                 onChange={(e) => onThinkingLevelChange(e.target.value as ThinkingLevel)}
-                title="Gemini 4 Hydrogen thinking level"
+                title="AuroraAI thinking level"
                 disabled={isBusy}
               >
                 <option value="minimal">Think: Minimal</option>
@@ -301,7 +301,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   disabled={isBusy}
                 >
                   <option value="hydrogen-fast">Engine: Fast Parallel (~45s)</option>
-                  <option value="gemini-agent">Engine: Gemini Agent (2–6m)</option>
+                  <option value="gemini-agent">Engine: AuroraAI Agent (2–6m)</option>
                 </select>
 
                 <select

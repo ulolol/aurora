@@ -155,9 +155,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <div className="sidebar-footer">
-          <span>{settings.model}</span>
+          <span>AuroraAI</span>
           <span>
-            {settings.tavilyKey || serverKeys?.tavily ? 'Gemini + Tavily' : 'Gemini Grounded'}
+            {settings.tavilyKey || serverKeys?.tavily ? 'Web + Academic' : 'Web Grounded'}
           </span>
         </div>
       </aside>

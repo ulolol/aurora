@@ -177,8 +177,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   <div style={{ fontWeight: 700, fontSize: 14.5 }}>Aurora Deep Research</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                     {progress.engine === 'interactions'
-                      ? 'Gemini Interactions Agent'
-                      : 'Gemini 4 Hydrogen Parallel'}{' '}
+                      ? 'AuroraAI Research Agent'
+                      : 'AuroraAI Parallel Research'}{' '}
                     • {liveElapsedSec}s elapsed
                   </div>
                 </div>
@@ -297,7 +297,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             ) : (
               message.isStreaming && (
                 <div style={{ fontSize: 13.5, color: 'var(--text-muted)' }}>
-                  Generating response with Gemini 4 Hydrogen...
+                  Generating response with AuroraAI...
                 </div>
               )
             )}

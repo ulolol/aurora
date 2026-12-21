@@ -204,7 +204,7 @@ export function buildSlideDeckHtml(
           <div class="glass-panel" data-animate style="--stagger:2">
             <h3 class="section-title" style="margin-bottom:12px;">Key Takeaways</h3>
             <ul class="section-bullets">
-              ${(data.keyTakeaways.length > 0 ? data.keyTakeaways : ['Research completed via Aurora Gemini 4 Hydrogen.'])
+              ${(data.keyTakeaways.length > 0 ? data.keyTakeaways : ['Research completed via AuroraAI.'])
                 .slice(0, 5)
                 .map((t) => `<li>${escapeHtml(t)}</li>`)
                 .join('')}

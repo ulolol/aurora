@@ -2,11 +2,11 @@
 
 ![Logo](aurora-logo_github.gif)
 
-Aurora is a modern AI research and conversational workspace powered by **Google Gemini 4 Hydrogen (`gemini-4-hydrogen`)**, combining a luminous midnight-cobalt glassmorphic interface with **Deep Research** capabilities and multi-format report synthesis.
+Aurora is a modern AI research and conversational workspace powered by **Google Gemini Helium (`gemini-helium`)**, combining a luminous midnight-cobalt glassmorphic interface with **Deep Research** capabilities and multi-format report synthesis.
 
 ## What's New in Aurora 2.0
 
-- **Gemini 4 Hydrogen (`gemini-4-hydrogen`)**:
+- **Gemini Helium (`gemini-helium`)**:
   - Server-Sent Events (SSE) streaming responses with adjustable `thinkingLevel` (`minimal`, `low`, `medium`, `high`, `xhigh`).
   - Collapsible **Aurora Reasoning** live thought viewer (`includeThoughts: true`).
   - Native **Google Search Grounding** with clickable inline source citations.
@@ -20,7 +20,7 @@ Aurora is a modern AI research and conversational workspace powered by **Google 
   - With a Tavily key configured, **Academic Mode** unlocks filtered advanced search across 16+ scholarly repositories (`arxiv.org`, `scholar.google.com`, `semanticscholar.org`, `pubmed.ncbi.nlm.nih.gov`, `ieee.org`, `acm.org`, `nature.com`, `springer.com`, and more).
   - Supports both direct key entry in Settings and uploading Aurora's legacy `{ "gemini": "...", "tavily": "..." }` JSON file.
 - **Deep Research + Artifact Studio (User-Chosen Output Format)**:
-  - Dual-engine execution: **Gemini Deep Research Interactions API** (`deep-research-preview-04-2026` / `deep-research-max-preview-04-2026`) with automatic fallback to a multi-step **Gemini 4 Hydrogen** planning, parallel search, and synthesis pipeline (plus Scholar Focus mode).
+  - Dual-engine execution: **Gemini Deep Research Interactions API** (`deep-research-preview-04-2026` / `deep-research-max-preview-04-2026`) with automatic fallback to a multi-step **Gemini Helium** planning, parallel search, and synthesis pipeline (plus Scholar Focus mode).
   - Extracts real quantitative metrics, KPIs, comparison tables, timelines, and grounded citations—then lets you choose (and switch anytime without re-running) between:
     1. **Interactive HTML Slide Deck**: Self-contained, zero-dependency 16:9 animated presentation with choreographed reveals, chart re-entry animations, keyboard/swipe navigation, grid overview (`G`), fullscreen (`F`), and print support.
     2. **Interactive HTML Report**: Scrollable intelligence dashboard with sticky scroll-spy table of contents, hover-interactive SVG charts, searchable/sortable data tables, and theme switcher.
@@ -91,7 +91,7 @@ src/
 │   │   └── pdfReportGenerator.ts       # Editorial PDF HTML builder & html2pdf.js exporter
 │   ├── auth.ts                 # Frontend /api/auth client & AuthExpiredError
 │   ├── deepResearch.ts         # Interactions API + Hydrogen pipeline + structured chart extractor
-│   ├── gemini.ts               # Gemini 4 Hydrogen SSE streaming & tool loop
+│   ├── gemini.ts               # Gemini Helium SSE streaming & tool loop
 │   ├── storage.ts              # localStorage persistence & legacy JSON key parser
 │   └── tavily.ts               # Optional Tavily Web & 16-domain Academic search
 ├── styles/

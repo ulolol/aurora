@@ -95,7 +95,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   if (action === 'gemini-stream' || action === 'gemini-generate') {
-    const model = String(body.model || 'gemini-4-hydrogen').trim();
+    const model = String(body.model || 'gemini-helium').trim();
     if (!SAFE_MODEL_REGEX.test(model)) {
       return jsonResponse({ error: 'Invalid model identifier.' }, 400);
     }

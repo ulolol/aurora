@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildConversationContents, buildGeminiRequestBody } from '../gemini';
-import { parseKeysJson, resolveWriteOnlyKey } from '../storage';
+import { DEFAULT_SETTINGS, loadSettings, parseKeysJson, resolveWriteOnlyKey } from '../storage';
 import { ChatMessage } from '../../types/aurora';
 
-describe('Gemini 4 Hydrogen payload builder & storage helpers', () => {
+describe('Gemini Helium payload builder & storage helpers', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
   it('sets thinkingConfig and omits deprecated sampling parameters', () => {
     const body = buildGeminiRequestBody({
       contents: [{ role: 'user', parts: [{ text: 'Hello Aurora' }] }],
@@ -97,5 +100,25 @@ describe('Gemini 4 Hydrogen payload builder & storage helpers', () => {
     expect(
       resolveWriteOnlyKey({ existingKey: 'saved-key', mode: 'cleared', replacementKey: 'new-key' })
     ).toBe('');
+  });
+
+  it('defaults to gemini-helium and upgrades stale stored model IDs on load', () => {
+    expect(DEFAULT_SETTINGS.model).toBe('gemini-helium');
+
+    const storageMap = new Map<string, string>([
+      [
+        'aurora_v2_settings',
+        JSON.stringify({ model: 'gemini-4-hydrogen', thinkingLevel: 'medium' }),
+      ],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storageMap.get(key) ?? null,
+      setItem: (key: string, val: string) => storageMap.set(key, val),
+      removeItem: (key: string) => storageMap.delete(key),
+    });
+
+    const loaded = loadSettings();
+    expect(loaded.model).toBe('gemini-helium');
+    expect(loaded.thinkingLevel).toBe('medium');
   });
 });

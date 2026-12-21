@@ -118,7 +118,7 @@ export const PinGate: React.FC<PinGateProps> = ({
                 ? 'This deployment is locked until an owner PIN is configured in Vercel.'
                 : isOfflineBlocked
                   ? 'Aurora requires the /api/auth serverless gate in production.'
-                  : 'Private Gemini 4 Hydrogen & Deep Research workspace. Enter your PIN to unlock.'}
+                  : 'Private AuroraAI & Deep Research workspace. Enter your PIN to unlock.'}
             </p>
           </div>
 

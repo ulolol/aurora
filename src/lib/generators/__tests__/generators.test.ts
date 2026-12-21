@@ -10,7 +10,7 @@ const MOCK_REPORT: ResearchReportData = {
   title: 'Solid-State Battery Landscape <script>alert(1)</script>',
   subtitle: 'Energy density benchmarks, cost curves & commercialization outlook',
   generatedAt: '2026-12-15T12:00:00Z',
-  engineLabel: 'gemini-4-hydrogen',
+  engineLabel: 'AuroraAI Fast Parallel Research',
   executiveSummary: 'Solid-state electrolytes exceed 450 Wh/kg in pilot cells.',
   kpis: [
     { label: 'Peak Energy Density', value: '480 Wh/kg', delta: '+38% vs Li-ion' },

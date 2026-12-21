@@ -195,7 +195,7 @@ export function App() {
       statusText:
         mode === 'deep-research'
           ? 'Initializing Deep Research...'
-          : 'Connecting to Gemini 4 Hydrogen...',
+          : 'Connecting to AuroraAI...',
       createdAt: now + 1,
       mode,
       preferredFormat: reportFormatChoice,

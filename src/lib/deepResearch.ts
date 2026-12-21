@@ -316,7 +316,7 @@ async function runNativeInteractionsResearch(opts: {
 
   const initStep: ResearchStep = {
     id: 'init',
-    label: `Launching ${settings.deepResearchAgent}`,
+    label: 'Launching AuroraAI Deep Research Agent',
     detail: 'Submitting autonomous background research job',
     status: 'running',
   };
@@ -325,7 +325,7 @@ async function runNativeInteractionsResearch(opts: {
     engine: 'interactions',
     phase: 'planning',
     elapsedMs: Date.now() - startTime,
-    statusText: 'Starting Gemini Deep Research Agent...',
+    statusText: 'Starting AuroraAI Deep Research Agent...',
     steps: [initStep],
     discoveredSources: [],
   });
@@ -440,7 +440,7 @@ async function runNativeInteractionsResearch(opts: {
       return {
         markdown,
         citations: discoveredSources,
-        engineLabel: `Gemini Deep Research (${settings.deepResearchAgent})`,
+        engineLabel: 'AuroraAI Deep Research Agent',
       };
     }
 
@@ -507,7 +507,7 @@ async function runNativeInteractionsResearch(opts: {
       statusText:
         discoveredSources.length > 0
           ? `Deep Research agent investigating (${discoveredSources.length} sources found)...`
-          : 'Gemini Deep Research agent browsing & reading sources (typically 2–6 min)...',
+          : 'AuroraAI Deep Research agent browsing & reading sources (typically 2–6 min)...',
       steps: [
         initStep,
         ...thoughtSteps,
@@ -522,12 +522,12 @@ async function runNativeInteractionsResearch(opts: {
   }
 
   throw new Error(
-    'Gemini Deep Research Agent timed out after 8 minutes. Try the Fast Parallel (Hydrogen) engine in the composer for ~45s research with live sources.'
+    'AuroraAI Deep Research Agent timed out after 8 minutes. Try the Fast Parallel engine in the composer for ~45s research with live sources.'
   );
 }
 
 /**
- * Fast Parallel Gemini 4 Hydrogen Autonomous Research Pipeline.
+ * Fast Parallel Gemini Helium Autonomous Research Pipeline.
  * Plans 4 angles, searches all 4 in parallel (showing live source count climb),
  * streams synthesis live, and compiles structured charts/KPIs.
  */
@@ -562,7 +562,7 @@ async function runHydrogenResearchPipeline(opts: {
   if (fallbackReason) {
     steps.push({
       id: 'switch',
-      label: 'Switched to Fast Parallel Hydrogen Research',
+      label: 'Switched to AuroraAI Fast Parallel Research',
       detail: fallbackReason,
       status: 'warning',
     });
@@ -579,7 +579,7 @@ async function runHydrogenResearchPipeline(opts: {
     engine: 'hydrogen-pipeline',
     phase: 'planning',
     elapsedMs: Date.now() - startTime,
-    statusText: 'Planning parallel research angles with Gemini 4 Hydrogen...',
+    statusText: 'Planning parallel research angles with AuroraAI...',
     steps: [...steps],
     discoveredSources: [],
   });
@@ -767,8 +767,8 @@ async function runHydrogenResearchPipeline(opts: {
     markdown: synthText,
     citations: discoveredSources,
     engineLabel: useTavily
-      ? `${settings.model} + Academic Tavily (Parallel)`
-      : `${settings.model} Fast Parallel Research`,
+      ? 'AuroraAI + Academic Tavily (Parallel)'
+      : 'AuroraAI Fast Parallel Research',
   };
 }
 
@@ -822,7 +822,7 @@ function buildFallbackReportData(
     kpis: [
       { label: 'Verified Sources', value: String(citations.length || 1), note: 'Citations analyzed' },
       { label: 'Report Sections', value: String(sections.length), note: 'Structured chapters' },
-      { label: 'Engine', value: 'Hydrogen', note: engineLabel },
+      { label: 'Engine', value: 'AuroraAI', note: engineLabel },
     ],
     sections,
     charts: [],

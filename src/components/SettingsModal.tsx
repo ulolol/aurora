@@ -10,6 +10,7 @@ import {
 } from '../types/aurora';
 import { ServerKeyFlags } from '../lib/auth';
 import {
+  DEFAULT_SETTINGS,
   KeyEditMode,
   clearSavedKeys,
   parseKeysJson,
@@ -35,7 +36,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const hasExistingTavily = Boolean(settings.tavilyKey.trim());
 
   // Non-secret preferences only; existing keys are never copied into editable/viewable inputs.
-  const [model, setModel] = useState(settings.model);
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(settings.thinkingLevel);
   const [deepResearchEngine, setDeepResearchEngine] = useState<DeepResearchEngine>(
     settings.deepResearchEngine || 'hydrogen-fast'
@@ -118,7 +118,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       geminiKey: '',
       tavilyKey: '',
       rememberKeys: false,
-      model: model.trim() || 'gemini-4-hydrogen',
+      model: DEFAULT_SETTINGS.model,
       thinkingLevel,
       deepResearchEngine,
       deepResearchAgent,
@@ -146,7 +146,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onSave({
       geminiKey: finalGeminiKey,
       tavilyKey: finalTavilyKey,
-      model: model.trim() || 'gemini-4-hydrogen',
+      model: DEFAULT_SETTINGS.model,
       thinkingLevel,
       deepResearchEngine,
       deepResearchAgent,
@@ -447,17 +447,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <div className="field-group">
-            <label className="field-label" htmlFor="modelInput">
-              Chat Model ID
-            </label>
-            <input
-              id="modelInput"
+            <span className="field-label">AI Engine</span>
+            <div
               className="field-input"
-              type="text"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            />
-            <span className="field-hint">Default: gemini-4-hydrogen</span>
+              style={{ display: 'flex', alignItems: 'center', color: 'var(--text-secondary)' }}
+            >
+              AuroraAI
+            </div>
+            <span className="field-hint">Managed automatically by Aurora</span>
           </div>
 
           <div className="field-group">
@@ -490,10 +487,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onChange={(e) => setDeepResearchEngine(e.target.value as DeepResearchEngine)}
           >
             <option value="hydrogen-fast">
-              Fast Parallel (Gemini 4 Hydrogen — ~45s, live sources)
+              Fast Parallel (AuroraAI — ~45s, live sources)
             </option>
             <option value="gemini-agent">
-              Gemini Deep Research Agent (2–6 min autonomous crawl)
+              AuroraAI Deep Research Agent (2–6 min autonomous crawl)
             </option>
           </select>
         </div>
@@ -501,7 +498,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <div className="field-group">
             <label className="field-label" htmlFor="drAgentSelect">
-              Deep Research Agent Model
+              Deep Research Agent Profile
             </label>
             <select
               id="drAgentSelect"

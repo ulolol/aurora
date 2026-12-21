@@ -25,7 +25,7 @@ export interface BuildGeminiPayloadOptions {
 }
 
 /**
- * Builds a Gemini 4 Hydrogen REST request body.
+ * Builds a Gemini Helium REST request body.
  * - Omits deprecated sampling params (`temperature`, `topP`, `topK`).
  * - Never mixes `googleSearch` and `functionDeclarations` in the same request.
  */
@@ -298,7 +298,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
       ? hasTavilyKey
         ? 'You are Aurora, a scientific and academic research assistant. Prefer calling `academic_search` for scholarly literature, peer-reviewed papers, and citations across ArXiv, PubMed, IEEE, ACM, Nature, Springer, and related academic sources. Cite sources clearly with markdown links.'
         : `You are Aurora, a scientific and academic research assistant. Use Google Search grounding to prioritize peer-reviewed studies and authoritative repositories (${ACADEMIC_DOMAINS.slice(0, 8).join(', ')}, etc.). Cite sources cleanly with links.`
-      : 'You are Aurora, an insightful, modern AI assistant powered by Gemini 4 Hydrogen. Use Google Search grounding when current facts or verification are needed, format responses cleanly with Markdown, and include source links when citing web data.';
+      : 'You are AuroraAI, an insightful, modern AI assistant. Use Google Search grounding when current facts or verification are needed, format responses cleanly with Markdown, and include source links when citing web data.';
 
   const workingHistory: GeminiContent[] = [...contents];
   const producedTurns: GeminiContent[] = [];
@@ -483,7 +483,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
     const fnTurn: GeminiContent = { role: 'function', parts: functionResponseParts };
     workingHistory.push(fnTurn);
     producedTurns.push(fnTurn);
-    onStatusChange('Synthesizing findings with Gemini 4 Hydrogen...');
+    onStatusChange('Synthesizing findings with AuroraAI...');
   }
 
   return {
@@ -495,7 +495,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
 }
 
 /**
- * Single non-streaming Gemini 4 Hydrogen generation helper used by Deep Research stages.
+ * Single non-streaming Gemini Helium generation helper used by Deep Research stages.
  */
 export async function generateGeminiContent(opts: {
   apiKey: string;

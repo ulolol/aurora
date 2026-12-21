@@ -214,6 +214,13 @@ describe('Deep Research engine & Interactions schema extractors', () => {
     });
 
     expect(result.title).toBe('AI Compute Landscape 2026');
+    expect(result.engineLabel).toContain('AuroraAI');
+    expect(result.engineLabel.toLowerCase()).not.toContain('gemini-helium');
+    expect(result.engineLabel.toLowerCase()).not.toContain('gemini-4-hydrogen');
+    expect(fetchMock.mock.calls.length).toBeGreaterThan(0);
+    for (const [input] of fetchMock.mock.calls) {
+      expect(String(input)).toContain('/models/gemini-helium:');
+    }
     expect(result.sources.some((s) => s.url === 'https://example.org/gpu-report')).toBe(true);
     expect(result.charts).toHaveLength(1);
     expect(draftChunks.length).toBeGreaterThan(0);

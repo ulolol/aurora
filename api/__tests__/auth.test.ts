@@ -136,7 +136,7 @@ describe('Aurora Vercel PIN Gate & Proxy API', () => {
       new Request('https://aurora.vercel.app/api/proxy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'gemini-generate', model: 'gemini-4-hydrogen' }),
+        body: JSON.stringify({ action: 'gemini-generate', model: 'gemini-helium' }),
       })
     );
     expect(unauthRes.status).toBe(401);
@@ -203,7 +203,7 @@ describe('Aurora Vercel PIN Gate & Proxy API', () => {
           host: 'aurora.vercel.app',
           origin: 'https://evil.example',
         },
-        body: JSON.stringify({ action: 'gemini-generate', model: 'gemini-4-hydrogen' }),
+        body: JSON.stringify({ action: 'gemini-generate', model: 'gemini-helium' }),
       })
     );
     expect(crossOriginProxy.status).toBe(403);
@@ -273,7 +273,7 @@ describe('Aurora Vercel PIN Gate & Proxy API', () => {
         },
         body: JSON.stringify({
           action: 'gemini-generate',
-          model: 'gemini-4-hydrogen',
+          model: 'gemini-helium',
           payload: ['not', 'an', 'object'],
         }),
       })
@@ -289,7 +289,7 @@ describe('Aurora Vercel PIN Gate & Proxy API', () => {
         },
         body: JSON.stringify({
           action: 'gemini-generate',
-          model: 'gemini-4-hydrogen',
+          model: 'gemini-helium',
           payload: 'invalid-string',
         }),
       })

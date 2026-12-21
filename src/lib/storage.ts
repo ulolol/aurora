@@ -6,7 +6,7 @@ const SETTINGS_KEY = 'aurora_v2_settings';
 export const DEFAULT_SETTINGS: ApiSettings = {
   geminiKey: '',
   tavilyKey: '',
-  model: 'gemini-4-hydrogen',
+  model: 'gemini-helium',
   thinkingLevel: 'high',
   deepResearchEngine: 'hydrogen-fast',
   deepResearchAgent: 'deep-research-preview-04-2026',
@@ -23,7 +23,7 @@ export function loadSettings(): ApiSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
-      model: parsed.model?.trim() || DEFAULT_SETTINGS.model,
+      model: DEFAULT_SETTINGS.model,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

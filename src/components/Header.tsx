@@ -45,7 +45,7 @@ export const Header: React.FC<HeaderProps> = ({
 
       <div className="header-center-pill">
         <span>Aurora</span>
-        <span className="header-model-chip">{settings.model}</span>
+        <span className="header-model-chip">AuroraAI</span>
         <span className="header-model-chip" style={{ textTransform: 'capitalize' }}>
           {settings.thinkingLevel}
         </span>

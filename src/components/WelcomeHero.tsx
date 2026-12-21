@@ -13,7 +13,7 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({ onSelectPreset }) => {
       <div className="welcome-title-wrap">
         <div className="welcome-kicker">
           <AuroraOrb size="xs" />
-          <span>Powered by Gemini 4 Hydrogen</span>
+          <span>Powered by AuroraAI</span>
         </div>
         <h1 className="welcome-headline">
           Hello, Explorer
@@ -88,7 +88,7 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({ onSelectPreset }) => {
           <div>
             <div className="bento-card-title">Write &amp; Analyze Code</div>
             <div className="bento-card-desc">
-              Step-by-step Gemini 4 Hydrogen reasoning with adjustable thinking effort.
+              Step-by-step AuroraAI reasoning with adjustable thinking effort.
             </div>
           </div>
         </button>
