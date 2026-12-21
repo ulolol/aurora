@@ -10,6 +10,7 @@ import {
   loadSettings,
   parseKeysJson,
   resolveWriteOnlyKey,
+  saveConversations,
 } from '../storage';
 import { ChatMessage, Conversation, GeminiContent } from '../../types/aurora';
 
@@ -340,5 +341,67 @@ describe('Gemini Helium payload builder & storage helpers', () => {
     expect(loaded[0].messages[0].rawTurns?.[0].role).toBe('model');
     expect(loaded[0].messages[0].rawTurns?.[0].parts[0].thoughtSignature).toBe('sig_keep');
     expect(loaded[0].messages[0].rawTurns?.[1].role).toBe('user');
+  });
+
+  it('validates imageModel defaults and strips inlineData base64 while finalizing interrupted images', () => {
+    expect(DEFAULT_SETTINGS.imageModel).toBe('gemini-3.1-flash-image-preview');
+    expect(DEFAULT_SETTINGS.defaultImageAspectRatio).toBe('auto');
+
+    const storageMap = new Map<string, string>([
+      [
+        'aurora_v2_settings',
+        JSON.stringify({ imageModel: 'unknown-img-model', defaultImageAspectRatio: '99:1' }),
+      ],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storageMap.get(key) ?? null,
+      setItem: (key: string, val: string) => storageMap.set(key, val),
+      removeItem: (key: string) => storageMap.delete(key),
+    });
+
+    const loadedSettings = loadSettings();
+    expect(loadedSettings.imageModel).toBe('gemini-3.1-flash-image-preview');
+    expect(loadedSettings.defaultImageAspectRatio).toBe('auto');
+
+    saveConversations([
+      {
+        id: 'conv-img',
+        title: 'Image chat',
+        createdAt: 1,
+        updatedAt: 2,
+        mode: 'image',
+        messages: [
+          {
+            id: 'a-img',
+            role: 'assistant',
+            content: '',
+            createdAt: 2,
+            mode: 'image',
+            generatedImages: [
+              {
+                id: 'img-gen-1',
+                imageKey: 'a-img-img-0',
+                prompt: 'Test prompt',
+                status: 'generating',
+                createdAt: 2,
+              },
+            ],
+            rawTurns: [
+              {
+                role: 'model',
+                parts: [
+                  { inlineData: { mimeType: 'image/png', data: 'VERY_LARGE_BASE64' } },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    const rawStored = storageMap.get('aurora_v2_conversations') || '';
+    expect(rawStored).not.toContain('VERY_LARGE_BASE64');
+    const parsed = JSON.parse(rawStored) as Conversation[];
+    expect(parsed[0].messages[0].generatedImages?.[0].status).toBe('error');
   });
 });

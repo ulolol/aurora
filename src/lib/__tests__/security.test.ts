@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { safeHttpUrl, safeJsonForScript } from '../generators/shared';
+import { isAllowedImageMimeType } from '../mediaStore';
 import { buildSlideDeckHtml } from '../generators/slideDeckGenerator';
 import { buildInteractiveReportHtml } from '../generators/interactiveReportGenerator';
 import { buildPdfReportHtml } from '../generators/pdfReportGenerator';
@@ -82,5 +83,11 @@ describe('Frontend and artifact security helpers', () => {
       expect(html).toContain('href="#"');
       expect(html).toContain('href="https://example.com/report?a=1"');
     }
+  });
+
+  it('rejects active SVG/HTML MIME types in image allowlist', () => {
+    expect(isAllowedImageMimeType('image/png')).toBe(true);
+    expect(isAllowedImageMimeType('image/svg+xml')).toBe(false);
+    expect(isAllowedImageMimeType('text/html')).toBe(false);
   });
 });
