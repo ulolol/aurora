@@ -667,6 +667,58 @@ body,
   box-shadow: var(--shadow-glass);
 }
 
+.waiting-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text-muted);
+  min-height: 22px;
+}
+
+.waiting-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--accent-cyan);
+}
+
+.waiting-word-text {
+  font-weight: 500;
+  color: var(--text-secondary);
+  animation: waitingWordIn 0.24s ease-out;
+}
+
+.waiting-brand-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(94, 194, 255, 0.1);
+  border: 1px solid rgba(94, 194, 255, 0.22);
+  color: var(--accent-cyan);
+}
+
+@keyframes waitingWordIn {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .waiting-word-text {
+    animation: none;
+  }
+}
+
 /* Thinking Disclosure */
 .thinking-box {
   border-radius: 14px;

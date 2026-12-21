@@ -295,6 +295,8 @@ export function App() {
             updateAssistantMessage(convId, botMsgId, (m) => ({
               ...m,
               content: m.content + delta,
+              statusText:
+                m.statusText === 'Connecting to AuroraAI...' ? undefined : m.statusText,
             }));
           },
           onThoughtChunk: (delta) => {

@@ -26,6 +26,13 @@ import { buildSlideDeckHtml } from '../lib/generators/slideDeckGenerator';
 import { buildInteractiveReportHtml } from '../lib/generators/interactiveReportGenerator';
 import { downloadPdfReport } from '../lib/generators/pdfReportGenerator';
 import { AuroraOrb } from './AuroraOrb';
+import {
+  WAITING_GLYPH_INTERVAL_MS,
+  WAITING_SPINNER_GLYPHS,
+  WAITING_WORD_INTERVAL_MS,
+  formatWaitingPhrase,
+  pickRandomWaitingWord,
+} from '../lib/waitingWords';
 
 marked.setOptions({
   breaks: true,
@@ -51,10 +58,19 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [copied, setCopied] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [liveElapsedSec, setLiveElapsedSec] = useState(1);
+  const [waitingWord, setWaitingWord] = useState<string>(() => pickRandomWaitingWord());
+  const [glyphIdx, setGlyphIdx] = useState<number>(0);
 
   const progress = message.researchProgress;
   const showProgressCard =
     Boolean(progress) && progress?.phase !== 'done' && !message.reportData && !message.error;
+  const isWaitingForText = Boolean(
+    message.isStreaming &&
+      !message.content &&
+      !message.error &&
+      !message.reportData &&
+      !showProgressCard
+  );
 
   useEffect(() => {
     if (!showProgressCard) return;
@@ -67,6 +83,22 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     }, 1000);
     return () => clearInterval(timer);
   }, [showProgressCard, progress?.elapsedMs]);
+
+  useEffect(() => {
+    if (!isWaitingForText) return;
+    const wordTimer = setInterval(
+      () => setWaitingWord((prev) => pickRandomWaitingWord(prev)),
+      WAITING_WORD_INTERVAL_MS
+    );
+    const glyphTimer = setInterval(
+      () => setGlyphIdx((prev) => (prev + 1) % WAITING_SPINNER_GLYPHS.length),
+      WAITING_GLYPH_INTERVAL_MS
+    );
+    return () => {
+      clearInterval(wordTimer);
+      clearInterval(glyphTimer);
+    };
+  }, [isWaitingForText]);
 
   const sanitizedHtml = useMemo(() => {
     if (!message.content) return '';
@@ -296,8 +328,14 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               />
             ) : (
               message.isStreaming && (
-                <div style={{ fontSize: 13.5, color: 'var(--text-muted)' }}>
-                  Generating response with AuroraAI...
+                <div className="waiting-status-line" aria-live="polite">
+                  <span className="waiting-glyph" aria-hidden="true">
+                    {WAITING_SPINNER_GLYPHS[glyphIdx]}
+                  </span>
+                  <span key={waitingWord} className="waiting-word-text">
+                    {formatWaitingPhrase(waitingWord)}
+                  </span>
+                  <span className="waiting-brand-tag">AuroraAI</span>
                 </div>
               )
             )}
