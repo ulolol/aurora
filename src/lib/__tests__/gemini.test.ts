@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildConversationContents, buildGeminiRequestBody } from '../gemini';
-import { DEFAULT_SETTINGS, loadSettings, parseKeysJson, resolveWriteOnlyKey } from '../storage';
-import { ChatMessage } from '../../types/aurora';
+import {
+  buildConversationContents,
+  buildGeminiRequestBody,
+  streamGeminiChat,
+} from '../gemini';
+import {
+  DEFAULT_SETTINGS,
+  loadConversations,
+  loadSettings,
+  parseKeysJson,
+  resolveWriteOnlyKey,
+} from '../storage';
+import { ChatMessage, Conversation, GeminiContent } from '../../types/aurora';
 
 describe('Gemini Helium payload builder & storage helpers', () => {
   afterEach(() => {
@@ -120,5 +130,215 @@ describe('Gemini Helium payload builder & storage helpers', () => {
     const loaded = loadSettings();
     expect(loaded.model).toBe('gemini-helium');
     expect(loaded.thinkingLevel).toBe('medium');
+  });
+
+  it('sends functionResponse turns with role user, preserves thoughtSignature, and forwards call id', async () => {
+    const encoder = new TextEncoder();
+    const makeSseResponse = (chunks: unknown[]) =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const chunk of chunks) {
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+            }
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      );
+
+    const geminiBodies: Array<{ contents: GeminiContent[] }> = [];
+    let geminiCallCount = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        if (url.includes('streamGenerateContent')) {
+          geminiCallCount += 1;
+          geminiBodies.push(JSON.parse(String(init?.body)) as { contents: GeminiContent[] });
+
+          if (geminiCallCount === 1) {
+            return makeSseResponse([
+              {
+                candidates: [
+                  {
+                    content: {
+                      role: 'model',
+                      parts: [
+                        { text: 'Planning search...', thought: true },
+                        {
+                          functionCall: {
+                            id: 'call_42',
+                            name: 'academic_search',
+                            args: { query: 'quantum error correction' },
+                          },
+                          thoughtSignature: 'sig_tool_123',
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ]);
+          }
+
+          return makeSseResponse([
+            {
+              candidates: [
+                {
+                  content: {
+                    role: 'model',
+                    parts: [{ text: 'Synthesized answer.' }],
+                  },
+                },
+              ],
+            },
+          ]);
+        }
+
+        if (url === 'https://api.tavily.com/search') {
+          return new Response(
+            JSON.stringify({
+              answer: 'Recent QEC advances',
+              results: [
+                {
+                  title: 'QEC Paper',
+                  url: 'https://arxiv.org/abs/2501.00001',
+                  content: 'Surface code improvements.',
+                },
+              ],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      })
+    );
+
+    const result = await streamGeminiChat({
+      apiKey: 'gem-key',
+      tavilyKey: 'tav-key',
+      model: 'gemini-helium',
+      thinkingLevel: 'high',
+      mode: 'academic',
+      contents: [{ role: 'user', parts: [{ text: 'Find QEC papers' }] }],
+      onTextChunk: () => {},
+      onThoughtChunk: () => {},
+      onStatusChange: () => {},
+      onCitations: () => {},
+    });
+
+    expect(geminiCallCount).toBe(2);
+    const secondContents = geminiBodies[1].contents;
+    expect(secondContents).toHaveLength(3);
+    expect(secondContents[1].role).toBe('model');
+    expect(secondContents[1].parts[1].thoughtSignature).toBe('sig_tool_123');
+    expect(secondContents[2].role).toBe('user');
+    expect(secondContents[2].parts[0].functionResponse?.id).toBe('call_42');
+    expect(secondContents[2].parts[0].functionResponse?.name).toBe('academic_search');
+    expect(result.rawTurns.every((t) => t.role === 'model' || t.role === 'user')).toBe(true);
+    expect(result.text).toBe('Synthesized answer.');
+    expect(result.thoughts).toBe('Planning search...');
+  });
+
+  it('normalizes legacy function role turns in buildConversationContents', () => {
+    const history: ChatMessage[] = [
+      {
+        id: 'u1',
+        role: 'user',
+        content: 'Search question',
+        createdAt: 1,
+        mode: 'academic',
+      },
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: 'Answer',
+        createdAt: 2,
+        mode: 'academic',
+        rawTurns: [
+          {
+            role: 'model',
+            parts: [
+              {
+                functionCall: { name: 'academic_search', args: { query: 'test' } },
+                thoughtSignature: 'sig_legacy',
+              },
+            ],
+          },
+          {
+            role: 'function' as unknown as 'user',
+            parts: [
+              {
+                functionResponse: {
+                  name: 'academic_search',
+                  response: { answer: 'ok' },
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const contents = buildConversationContents(history, 'Follow-up');
+    expect(contents[1].role).toBe('model');
+    expect(contents[1].parts[0].thoughtSignature).toBe('sig_legacy');
+    expect(contents[2].role).toBe('user');
+    expect(contents[2].parts[0].functionResponse?.name).toBe('academic_search');
+  });
+
+  it('normalizes legacy function role turns in loadConversations', () => {
+    const stored: Conversation[] = [
+      {
+        id: 'c1',
+        title: 'Legacy chat',
+        createdAt: 1,
+        updatedAt: 2,
+        mode: 'academic',
+        messages: [
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: 'Answer',
+            createdAt: 2,
+            mode: 'academic',
+            rawTurns: [
+              {
+                role: 'model',
+                parts: [{ text: 'call', thoughtSignature: 'sig_keep' }],
+              },
+              {
+                role: 'function' as unknown as 'user',
+                parts: [
+                  {
+                    functionResponse: {
+                      name: 'tavily_search',
+                      response: { results: [] },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ];
+
+    const storageMap = new Map<string, string>([
+      ['aurora_v2_conversations', JSON.stringify(stored)],
+    ]);
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storageMap.get(key) ?? null,
+      setItem: (key: string, val: string) => storageMap.set(key, val),
+      removeItem: (key: string) => storageMap.delete(key),
+    });
+
+    const loaded = loadConversations();
+    expect(loaded[0].messages[0].rawTurns?.[0].role).toBe('model');
+    expect(loaded[0].messages[0].rawTurns?.[0].parts[0].thoughtSignature).toBe('sig_keep');
+    expect(loaded[0].messages[0].rawTurns?.[1].role).toBe('user');
   });
 });

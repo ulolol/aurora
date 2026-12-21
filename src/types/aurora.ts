@@ -130,17 +130,19 @@ export interface GeminiPart {
     data: string;
   };
   functionCall?: {
+    id?: string;
     name: string;
     args: Record<string, unknown>;
   };
   functionResponse?: {
+    id?: string;
     name: string;
     response: Record<string, unknown>;
   };
 }
 
 export interface GeminiContent {
-  role: 'user' | 'model' | 'function';
+  role: 'user' | 'model';
   parts: GeminiPart[];
 }
 

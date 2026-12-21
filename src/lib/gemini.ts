@@ -142,7 +142,12 @@ export function buildConversationContents(
       }
     } else if (msg.role === 'assistant') {
       if (msg.rawTurns && msg.rawTurns.length > 0) {
-        contents.push(...msg.rawTurns);
+        contents.push(
+          ...msg.rawTurns.map((turn) => ({
+            ...turn,
+            role: turn.role === 'model' ? ('model' as const) : ('user' as const),
+          }))
+        );
       } else if (msg.content.trim()) {
         contents.push({ role: 'model', parts: [{ text: msg.content }] });
       }
@@ -237,13 +242,15 @@ function accumulateParts(target: GeminiPart[], incoming: GeminiPart[]): void {
 
     const last = target[target.length - 1];
     const sig = part.thoughtSignature || part.thought_signature;
+    const lastSig = last ? last.thoughtSignature || last.thought_signature : undefined;
 
     if (
       last &&
       !last.functionCall &&
       Boolean(last.thought) === Boolean(part.thought) &&
       typeof part.text === 'string' &&
-      !sig
+      !sig &&
+      !lastSig
     ) {
       last.text = (last.text || '') + part.text;
     } else {
@@ -360,7 +367,11 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
     const decoder = new TextDecoder('utf-8');
     let lineBuffer = '';
     const turnParts: GeminiPart[] = [];
-    const pendingFunctionCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const pendingFunctionCalls: Array<{
+      id?: string;
+      name: string;
+      args: Record<string, unknown>;
+    }> = [];
 
     const processLine = (rawLine: string) => {
       const line = rawLine.trim();
@@ -461,6 +472,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
         }
         functionResponseParts.push({
           functionResponse: {
+            ...(call.id ? { id: call.id } : {}),
             name: call.name,
             response: {
               answer: searchRes.answer || '',
@@ -471,6 +483,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
       } catch (err) {
         functionResponseParts.push({
           functionResponse: {
+            ...(call.id ? { id: call.id } : {}),
             name: call.name,
             response: {
               error: err instanceof Error ? err.message : 'Search failed',
@@ -480,7 +493,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
       }
     }
 
-    const fnTurn: GeminiContent = { role: 'function', parts: functionResponseParts };
+    const fnTurn: GeminiContent = { role: 'user', parts: functionResponseParts };
     workingHistory.push(fnTurn);
     producedTurns.push(fnTurn);
     onStatusChange('Synthesizing findings with AuroraAI...');

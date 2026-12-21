@@ -107,9 +107,10 @@ function sanitizeConversationForStorage(conv: Conversation): Conversation {
           mimeType: att.mimeType,
           size: att.size,
         })),
-        // Strip inline_data base64 inside rawTurns as well
+        // Strip inline_data base64 inside rawTurns as well and normalize legacy roles
         rawTurns: m.rawTurns?.map((turn) => ({
           ...turn,
+          role: turn.role === 'model' ? 'model' : 'user',
           parts: turn.parts.map((part) =>
             part.inline_data
               ? { text: `[Attached file: ${part.inline_data.mime_type}]` }
@@ -125,7 +126,23 @@ export function loadConversations(): Conversation[] {
     const raw = localStorage.getItem(CONVERSATIONS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as Conversation[]) : [];
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as Conversation[]).map((conv) => ({
+      ...conv,
+      messages: Array.isArray(conv.messages)
+        ? conv.messages.map((m) =>
+            m.rawTurns
+              ? {
+                  ...m,
+                  rawTurns: m.rawTurns.map((turn) => ({
+                    ...turn,
+                    role: turn.role === 'model' ? 'model' : 'user',
+                  })),
+                }
+              : m
+          )
+        : conv.messages,
+    }));
   } catch {
     return [];
   }
