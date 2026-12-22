@@ -1,11 +1,17 @@
 import {
   ApiSettings,
+  ChatMode,
   Conversation,
+  DeepResearchAgentId,
+  DeepResearchEngine,
   GeneratedImageAsset,
   ImageAspectRatio,
   ImageModelId,
+  ReportFormatChoice,
   ReportTheme,
+  ThinkingLevel,
 } from '../types/aurora';
+import { safeHttpUrl } from './generators/shared';
 
 const CONVERSATIONS_KEY = 'aurora_v2_conversations';
 const SETTINGS_KEY = 'aurora_v2_settings';
@@ -31,6 +37,77 @@ export const VALID_REPORT_THEMES: ReportTheme[] = [
   'editorial-ivory',
   'obsidian-mono',
 ];
+
+export const VALID_THINKING_LEVELS: ThinkingLevel[] = [
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+];
+
+export const VALID_DEEP_RESEARCH_ENGINES: DeepResearchEngine[] = [
+  'hydrogen-fast',
+  'gemini-agent',
+];
+
+export const VALID_DEEP_RESEARCH_AGENTS: DeepResearchAgentId[] = [
+  'deep-research-preview-04-2026',
+  'deep-research-max-preview-04-2026',
+];
+
+export const VALID_REPORT_FORMATS: ReportFormatChoice[] = [
+  'ask',
+  'slides',
+  'report',
+  'pdf',
+];
+
+export const VALID_CHAT_MODES: ChatMode[] = [
+  'chat',
+  'academic',
+  'deep-research',
+  'image',
+];
+
+export const BACKUP_VERSION = 1 as const;
+
+export const BACKUP_PREFERENCE_KEYS = [
+  'thinkingLevel',
+  'deepResearchEngine',
+  'deepResearchAgent',
+  'defaultReportFormat',
+  'defaultReportTheme',
+  'imageModel',
+  'defaultImageAspectRatio',
+] as const;
+
+export type BackupPreferenceKey = (typeof BACKUP_PREFERENCE_KEYS)[number];
+export type WorkspaceBackupPreferences = Partial<Pick<ApiSettings, BackupPreferenceKey>>;
+
+export interface WorkspaceBackupEnvelope {
+  version: typeof BACKUP_VERSION;
+  exportedAt: string;
+  conversations: Conversation[];
+  preferences: WorkspaceBackupPreferences;
+  spaces?: unknown[];
+  memories?: unknown[];
+}
+
+export interface SidebarConversationGroup {
+  label: 'Pinned' | 'Today' | 'Previous 7 Days' | 'Older';
+  items: Conversation[];
+}
+
+export interface ImportBackupResult {
+  conversations: Conversation[];
+  settings: ApiSettings;
+  addedCount: number;
+  updatedCount: number;
+  unchangedCount: number;
+  appliedPreferences: BackupPreferenceKey[];
+  exportedAt: string | null;
+}
 
 const THEME_COLOR_MAP: Record<ReportTheme, string> = {
   'aurora-cobalt': '#040A18',
@@ -277,4 +354,369 @@ export function formatBytes(bytes: number, decimals = 1): string {
   const sizes = ['B', 'KB', 'MB', 'GB'];
   const i = Math.min(Math.floor(Math.log(bytes) / Math.log(k)), sizes.length - 1);
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(decimals))} ${sizes[i]}`;
+}
+
+/**
+ * Filters, groups, and sorts conversations for the sidebar.
+ * Pinned items appear in a top "Pinned" group above date buckets.
+ * Every group is sorted by updatedAt descending.
+ */
+export function groupConversationsForSidebar(
+  conversations: Conversation[],
+  filter: string,
+  now: number = Date.now()
+): SidebarConversationGroup[] {
+  const q = filter.trim().toLowerCase();
+  const filtered = q
+    ? conversations.filter(
+        (c) =>
+          c.title.toLowerCase().includes(q) ||
+          c.messages.some((m) => m.content.toLowerCase().includes(q))
+      )
+    : conversations;
+
+  const oneDay = 24 * 60 * 60 * 1000;
+  const sevenDays = 7 * oneDay;
+
+  const pinned: Conversation[] = [];
+  const today: Conversation[] = [];
+  const week: Conversation[] = [];
+  const older: Conversation[] = [];
+
+  for (const c of filtered) {
+    if (c.pinned) {
+      pinned.push(c);
+      continue;
+    }
+    const age = now - c.updatedAt;
+    if (age < oneDay) today.push(c);
+    else if (age < sevenDays) week.push(c);
+    else older.push(c);
+  }
+
+  const byUpdatedDesc = (a: Conversation, b: Conversation) =>
+    (b.updatedAt || 0) - (a.updatedAt || 0);
+
+  const groups: SidebarConversationGroup[] = [
+    { label: 'Pinned', items: pinned.sort(byUpdatedDesc) },
+    { label: 'Today', items: today.sort(byUpdatedDesc) },
+    { label: 'Previous 7 Days', items: week.sort(byUpdatedDesc) },
+    { label: 'Older', items: older.sort(byUpdatedDesc) },
+  ];
+
+  return groups.filter((g) => g.items.length > 0);
+}
+
+const MODE_LABELS: Record<ChatMode, string> = {
+  chat: 'Chat',
+  academic: 'Academic Search',
+  'deep-research': 'Deep Research',
+  image: 'Image Generation',
+};
+
+function formatIsoTimestamp(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return 'Unknown';
+  try {
+    return new Date(ts).toISOString();
+  } catch {
+    return 'Unknown';
+  }
+}
+
+/**
+ * Formats a conversation transcript as clean, portable Markdown.
+ */
+export function formatConversationMarkdown(conversation: Conversation): string {
+  const modeLabel = MODE_LABELS[conversation.mode] || conversation.mode;
+  const headerLines = [
+    `# ${conversation.title || 'Untitled Conversation'}`,
+    '',
+    `> Mode: ${modeLabel} | Created: ${formatIsoTimestamp(conversation.createdAt)} | Updated: ${formatIsoTimestamp(conversation.updatedAt)} | Messages: ${conversation.messages.length}${conversation.pinned ? ' | Pinned' : ''}`,
+  ];
+
+  if (conversation.messages.length === 0) {
+    return `${headerLines.join('\n')}\n\n_No messages in this conversation._\n`;
+  }
+
+  const blocks: string[] = [headerLines.join('\n')];
+
+  for (const msg of conversation.messages) {
+    const roleLabel = msg.role === 'user' ? 'You' : 'Aurora';
+    const msgLines: string[] = [
+      `## ${roleLabel}`,
+      `*${formatIsoTimestamp(msg.createdAt)}*`,
+      '',
+    ];
+
+    if (msg.attachments && msg.attachments.length > 0) {
+      const names = msg.attachments.map((att) => att.name).join(', ');
+      msgLines.push(`**Attachments:** ${names}`, '');
+    }
+
+    if (msg.thoughts && msg.thoughts.trim()) {
+      msgLines.push(
+        '<details>',
+        '<summary>Thinking</summary>',
+        '',
+        msg.thoughts.trim(),
+        '',
+        '</details>',
+        ''
+      );
+    }
+
+    const body = msg.content.trim();
+    if (body) {
+      msgLines.push(body, '');
+    }
+
+    if (msg.generatedImages && msg.generatedImages.length > 0) {
+      msgLines.push('**Generated Images:**');
+      for (const img of msg.generatedImages) {
+        const label = img.caption || img.prompt;
+        msgLines.push(`- ${label} (${img.status})`);
+      }
+      msgLines.push('');
+    }
+
+    if (msg.error && msg.error.trim()) {
+      msgLines.push(`> **Error:** ${msg.error.trim()}`, '');
+    }
+
+    if (msg.citations && msg.citations.length > 0) {
+      msgLines.push('### Sources');
+      for (const cite of msg.citations) {
+        const safeUrl = safeHttpUrl(cite.url);
+        const title = cite.title || cite.domain || cite.url;
+        if (safeUrl !== '#') {
+          msgLines.push(`- [${title}](${safeUrl})`);
+        } else {
+          msgLines.push(`- ${title}`);
+        }
+      }
+      msgLines.push('');
+    }
+
+    blocks.push(msgLines.join('\n').trimEnd());
+  }
+
+  return `${blocks.join('\n\n---\n\n')}\n`;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Extracts ONLY allowlisted, validated non-secret preference keys for workspace backup.
+ * Secret keys (geminiKey, tavilyKey, rememberKeys) can structurally never be included.
+ */
+function pickValidatedBackupPreferences(
+  raw: Record<string, unknown>
+): WorkspaceBackupPreferences {
+  const result: WorkspaceBackupPreferences = {};
+
+  for (const key of BACKUP_PREFERENCE_KEYS) {
+    const val = raw[key];
+    switch (key) {
+      case 'thinkingLevel':
+        if (VALID_THINKING_LEVELS.includes(val as ThinkingLevel)) {
+          result.thinkingLevel = val as ThinkingLevel;
+        }
+        break;
+      case 'deepResearchEngine':
+        if (VALID_DEEP_RESEARCH_ENGINES.includes(val as DeepResearchEngine)) {
+          result.deepResearchEngine = val as DeepResearchEngine;
+        }
+        break;
+      case 'deepResearchAgent':
+        if (VALID_DEEP_RESEARCH_AGENTS.includes(val as DeepResearchAgentId)) {
+          result.deepResearchAgent = val as DeepResearchAgentId;
+        }
+        break;
+      case 'defaultReportFormat':
+        if (VALID_REPORT_FORMATS.includes(val as ReportFormatChoice)) {
+          result.defaultReportFormat = val as ReportFormatChoice;
+        }
+        break;
+      case 'defaultReportTheme':
+        if (VALID_REPORT_THEMES.includes(val as ReportTheme)) {
+          result.defaultReportTheme = val as ReportTheme;
+        }
+        break;
+      case 'imageModel':
+        if (VALID_IMAGE_MODELS.includes(val as ImageModelId)) {
+          result.imageModel = val as ImageModelId;
+        }
+        break;
+      case 'defaultImageAspectRatio':
+        if (VALID_IMAGE_ASPECT_RATIOS.includes(val as ImageAspectRatio)) {
+          result.defaultImageAspectRatio = val as ImageAspectRatio;
+        }
+        break;
+    }
+  }
+
+  return result;
+}
+
+function normalizeImportedConversation(raw: unknown): Conversation | null {
+  if (!isPlainObject(raw)) return null;
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!id || !Array.isArray(raw.messages)) return null;
+
+  const createdAt =
+    typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)
+      ? raw.createdAt
+      : 0;
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+      ? raw.updatedAt
+      : createdAt;
+  const mode = VALID_CHAT_MODES.includes(raw.mode as ChatMode)
+    ? (raw.mode as ChatMode)
+    : 'chat';
+  const title =
+    typeof raw.title === 'string' && raw.title.trim()
+      ? raw.title
+      : 'Untitled Conversation';
+
+  const normalizedMessages = raw.messages
+    .filter((m): m is Record<string, unknown> => isPlainObject(m))
+    .map((m) => ({
+      ...(m as unknown as Conversation['messages'][number]),
+      isStreaming: false,
+      rawTurns: Array.isArray(m.rawTurns)
+        ? (m.rawTurns as NonNullable<Conversation['messages'][number]['rawTurns']>).map(
+            (turn) => ({
+              ...turn,
+              role: (turn.role === 'model' ? 'model' : 'user') as 'model' | 'user',
+            })
+          )
+        : undefined,
+    }));
+
+  const conv: Conversation = {
+    ...(raw as unknown as Conversation),
+    id,
+    title,
+    createdAt,
+    updatedAt,
+    mode,
+    messages: normalizedMessages,
+    ...(typeof raw.pinned === 'boolean' ? { pinned: raw.pinned } : {}),
+    ...(typeof raw.spaceId === 'string' ? { spaceId: raw.spaceId } : {}),
+    ...(typeof raw.manualTitle === 'boolean' ? { manualTitle: raw.manualTitle } : {}),
+  };
+
+  return sanitizeConversationForStorage(conv);
+}
+
+/**
+ * Serializes conversations and allowlisted non-secret preferences into a versioned JSON backup.
+ * Explicitly omits geminiKey, tavilyKey, and rememberKeys.
+ */
+export function exportWorkspaceBackup(
+  conversations: Conversation[],
+  settings: ApiSettings
+): string {
+  const envelope: WorkspaceBackupEnvelope = {
+    version: BACKUP_VERSION,
+    exportedAt: new Date().toISOString(),
+    conversations: conversations.map(sanitizeConversationForStorage),
+    preferences: pickValidatedBackupPreferences(
+      settings as unknown as Record<string, unknown>
+    ),
+  };
+
+  return JSON.stringify(envelope, null, 2);
+}
+
+/**
+ * Imports a versioned workspace backup JSON string, merging conversations by ID
+ * (keeping the newer updatedAt copy on collision) and applying only allowlisted
+ * non-secret preferences while leaving saved API keys completely untouched.
+ */
+export function importWorkspaceBackup(
+  rawJson: string,
+  existingConversations: Conversation[],
+  existingSettings: ApiSettings
+): ImportBackupResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch {
+    throw new Error('Backup file is not valid JSON.');
+  }
+
+  if (!isPlainObject(parsed)) {
+    throw new Error('Backup file must be a JSON object.');
+  }
+
+  if (parsed.version !== BACKUP_VERSION) {
+    throw new Error(
+      `Unsupported backup version: ${String(parsed.version ?? 'missing')}. Expected version ${BACKUP_VERSION}.`
+    );
+  }
+
+  if (!Array.isArray(parsed.conversations)) {
+    throw new Error('Backup file must contain a "conversations" array.');
+  }
+
+  const byId = new Map<string, Conversation>();
+  for (const existing of existingConversations) {
+    const prev = byId.get(existing.id);
+    if (!prev || (existing.updatedAt || 0) > (prev.updatedAt || 0)) {
+      byId.set(existing.id, existing);
+    }
+  }
+
+  let addedCount = 0;
+  let updatedCount = 0;
+  let unchangedCount = 0;
+
+  for (const rawConv of parsed.conversations) {
+    const incoming = normalizeImportedConversation(rawConv);
+    if (!incoming) continue;
+
+    const current = byId.get(incoming.id);
+    if (!current) {
+      byId.set(incoming.id, incoming);
+      addedCount += 1;
+    } else if ((incoming.updatedAt || 0) > (current.updatedAt || 0)) {
+      byId.set(incoming.id, incoming);
+      updatedCount += 1;
+    } else {
+      unchangedCount += 1;
+    }
+  }
+
+  const merged = Array.from(byId.values()).sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+
+  const safePrefs = isPlainObject(parsed.preferences)
+    ? pickValidatedBackupPreferences(parsed.preferences)
+    : {};
+  const appliedPreferences = Object.keys(safePrefs) as BackupPreferenceKey[];
+
+  const nextSettings: ApiSettings = {
+    ...existingSettings,
+    ...safePrefs,
+    // Strictly preserve existing browser API keys, persistence toggle, and managed model
+    geminiKey: existingSettings.geminiKey,
+    tavilyKey: existingSettings.tavilyKey,
+    rememberKeys: existingSettings.rememberKeys,
+    model: existingSettings.model,
+  };
+
+  return {
+    conversations: merged,
+    settings: nextSettings,
+    addedCount,
+    updatedCount,
+    unchangedCount,
+    appliedPreferences,
+    exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
+  };
 }

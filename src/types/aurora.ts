@@ -212,6 +212,13 @@ export interface GeminiContent {
   parts: GeminiPart[];
 }
 
+export interface TokenUsage {
+  promptTokens: number;
+  candidatesTokens: number;
+  thoughtsTokens?: number;
+  totalTokens: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -226,6 +233,7 @@ export interface ChatMessage {
   reportData?: ResearchReportData;
   preferredFormat?: ReportFormatChoice;
   generatedImages?: GeneratedImageAsset[];
+  usage?: TokenUsage;
   isStreaming?: boolean;
   error?: string;
   /** Raw Gemini API turns produced for this message chain to preserve thoughtSignature across turns */
@@ -239,4 +247,7 @@ export interface Conversation {
   updatedAt: number;
   mode: ChatMode;
   messages: ChatMessage[];
+  pinned?: boolean;
+  spaceId?: string;
+  manualTitle?: boolean;
 }

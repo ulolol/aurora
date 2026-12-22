@@ -1,7 +1,18 @@
 import React, { useRef, useState } from 'react';
-import { KeyRound, Lock, RotateCcw, ShieldCheck, Trash2, Upload, X } from 'lucide-react';
+import {
+  Archive,
+  Download,
+  KeyRound,
+  Lock,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   ApiSettings,
+  Conversation,
   DeepResearchAgentId,
   DeepResearchEngine,
   ImageAspectRatio,
@@ -12,10 +23,14 @@ import {
 } from '../types/aurora';
 import { IMAGE_MODEL_OPTIONS } from '../lib/imageGen';
 import { ServerKeyFlags } from '../lib/auth';
+import { downloadTextFile } from '../lib/generators/shared';
 import {
   DEFAULT_SETTINGS,
+  ImportBackupResult,
   KeyEditMode,
   clearSavedKeys,
+  exportWorkspaceBackup,
+  importWorkspaceBackup,
   parseKeysJson,
   resolveWriteOnlyKey,
 } from '../lib/storage';
@@ -23,16 +38,20 @@ import {
 interface SettingsModalProps {
   open: boolean;
   settings: ApiSettings;
+  conversations: Conversation[];
   serverKeys?: ServerKeyFlags;
   onSave: (next: ApiSettings) => void;
+  onImportBackup: (result: ImportBackupResult) => void;
   onClose: () => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
+  conversations,
   serverKeys,
   onSave,
+  onImportBackup,
   onClose,
 }) => {
   const hasExistingGemini = Boolean(settings.geminiKey.trim());
@@ -75,9 +94,76 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [importedTavilyKey, setImportedTavilyKey] = useState('');
 
   const [jsonNotice, setJsonNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [backupNotice, setBackupNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const jsonFileRef = useRef<HTMLInputElement | null>(null);
+  const backupFileRef = useRef<HTMLInputElement | null>(null);
 
   if (!open) return null;
+
+  const handleExportBackup = () => {
+    try {
+      const json = exportWorkspaceBackup(conversations, settings);
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      downloadTextFile(
+        `aurora-backup-${dateStamp}.json`,
+        json,
+        'application/json;charset=utf-8'
+      );
+      setBackupNotice({
+        type: 'ok',
+        text: `Exported ${conversations.length} conversation${
+          conversations.length === 1 ? '' : 's'
+        } and preferences (API keys excluded).`,
+      });
+    } catch (err) {
+      setBackupNotice({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to export backup.',
+      });
+    }
+  };
+
+  const handleImportBackupFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const result = importWorkspaceBackup(
+          String(reader.result || ''),
+          conversations,
+          settings
+        );
+        // Sync local modal preference fields so Save Settings won't overwrite imported prefs
+        setThinkingLevel(result.settings.thinkingLevel);
+        setDeepResearchEngine(result.settings.deepResearchEngine);
+        setDeepResearchAgent(result.settings.deepResearchAgent);
+        setDefaultReportFormat(result.settings.defaultReportFormat);
+        setDefaultReportTheme(result.settings.defaultReportTheme);
+        setImageModel(result.settings.imageModel);
+        setDefaultImageAspectRatio(result.settings.defaultImageAspectRatio);
+
+        onImportBackup(result);
+        const prefsSuffix =
+          result.appliedPreferences.length > 0
+            ? `, ${result.appliedPreferences.length} preference${
+                result.appliedPreferences.length === 1 ? '' : 's'
+              } applied`
+            : '';
+        setBackupNotice({
+          type: 'ok',
+          text: `Backup merged: ${result.addedCount} added, ${result.updatedCount} updated, ${result.unchangedCount} kept${prefsSuffix}. Saved API keys untouched.`,
+        });
+      } catch (err) {
+        setBackupNotice({
+          type: 'err',
+          text: err instanceof Error ? err.message : 'Invalid backup JSON file.',
+        });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
 
   const handleJsonUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -540,6 +626,53 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </select>
           </div>
         </div>
+
+        <div className="backup-card">
+          <div className="backup-card-info">
+            <div className="backup-card-title">
+              <Archive size={14} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
+              <span>Workspace Backup</span>
+            </div>
+            <div className="settings-sub-hint">
+              Export or merge chats &amp; preferences as JSON. API keys are never included or overwritten.
+            </div>
+          </div>
+          <div className="backup-card-actions">
+            <button
+              type="button"
+              className="btn-ghost settings-mini-btn"
+              onClick={handleExportBackup}
+            >
+              <Download size={13} />
+              <span>Export Backup</span>
+            </button>
+            <input
+              ref={backupFileRef}
+              type="file"
+              accept=".json,application/json"
+              style={{ display: 'none' }}
+              onChange={handleImportBackupFile}
+            />
+            <button
+              type="button"
+              className="btn-ghost settings-mini-btn"
+              onClick={() => backupFileRef.current?.click()}
+            >
+              <Upload size={13} />
+              <span>Import Backup</span>
+            </button>
+          </div>
+        </div>
+
+        {backupNotice && (
+          <div
+            className={`settings-notice ${
+              backupNotice.type === 'ok' ? 'settings-notice--ok' : 'settings-notice--err'
+            }`}
+          >
+            {backupNotice.text}
+          </div>
+        )}
 
         <label className="checkbox-row">
           <input

@@ -16,13 +16,16 @@ import {
   ThinkingLevel,
 } from './types/aurora';
 import {
+  ImportBackupResult,
   applyDocumentTheme,
   formatBytes,
+  formatConversationMarkdown,
   loadConversations,
   loadSettings,
   saveConversations,
   saveSettings,
 } from './lib/storage';
+import { downloadTextFile, slugifyFilename } from './lib/generators/shared';
 import {
   MAX_ATTACHMENT_BYTES,
   readFilesAsAttachments,
@@ -276,6 +279,36 @@ export function App() {
     if (activeId === id) {
       setActiveId(null);
     }
+  };
+
+  const handleTogglePinConversation = (id: string) => {
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, pinned: !c.pinned } : c))
+    );
+  };
+
+  const handleRenameConversation = (id: string, nextTitle: string) => {
+    const trimmed = nextTitle.trim();
+    if (!trimmed) return;
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === id ? { ...c, title: trimmed, manualTitle: true } : c
+      )
+    );
+  };
+
+  const handleExportConversationMarkdown = (conv: Conversation) => {
+    const md = formatConversationMarkdown(conv);
+    downloadTextFile(
+      `${slugifyFilename(conv.title)}.md`,
+      md,
+      'text/markdown;charset=utf-8'
+    );
+  };
+
+  const handleImportBackup = (result: ImportBackupResult) => {
+    setConversations(result.conversations);
+    handleSaveSettings(result.settings);
   };
 
   const updateAssistantMessage = (
@@ -1008,6 +1041,9 @@ export function App() {
         }}
         onNewChat={handleNewChat}
         onDelete={handleDeleteConversation}
+        onTogglePin={handleTogglePinConversation}
+        onRename={handleRenameConversation}
+        onExportMarkdown={handleExportConversationMarkdown}
         settings={settings}
         serverKeys={authState.serverKeys}
       />
@@ -1155,8 +1191,10 @@ export function App() {
         key={settingsOpen ? 'open' : 'closed'}
         open={settingsOpen}
         settings={settings}
+        conversations={conversations}
         serverKeys={authState.serverKeys}
         onSave={handleSaveSettings}
+        onImportBackup={handleImportBackup}
         onClose={() => setSettingsOpen(false)}
       />
 

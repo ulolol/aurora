@@ -311,12 +311,20 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
   padding: calc(8px * var(--ui-scale)) calc(7px * var(--ui-scale)) calc(5px * var(--ui-scale));
 }
 
+.sidebar-group-label--pinned {
+  display: flex;
+  align-items: center;
+  gap: calc(5px * var(--ui-scale));
+  color: var(--accent-cyan);
+}
+
 .sidebar-item {
   display: flex;
   align-items: center;
-  gap: calc(8px * var(--ui-scale));
+  gap: calc(7px * var(--ui-scale));
   width: 100%;
-  padding: calc(8px * var(--ui-scale)) calc(9px * var(--ui-scale));
+  min-width: 0;
+  padding: calc(8px * var(--ui-scale)) calc(8px * var(--ui-scale));
   border-radius: calc(10px * var(--ui-scale));
   border: 1px solid transparent;
   background: transparent;
@@ -339,12 +347,38 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
   color: var(--text-primary);
 }
 
+.sidebar-item.editing {
+  background: rgba(47, 125, 246, 0.12);
+  border-color: rgba(94, 194, 255, 0.36);
+  cursor: text;
+}
+
 .sidebar-item-title {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
+}
+
+.sidebar-item-rename-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  background: rgba(4, 10, 24, 0.65);
+  border: 1px solid rgba(94, 194, 255, 0.42);
+  border-radius: calc(6px * var(--ui-scale));
+  padding: calc(3px * var(--ui-scale)) calc(6px * var(--ui-scale));
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: calc(12.5px * var(--text-scale));
+  font-weight: 500;
+  outline: none;
+}
+
+.sidebar-item-rename-input:focus {
+  border-color: var(--accent-cyan);
 }
 
 .sidebar-item-badge {
@@ -356,8 +390,26 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
   flex-shrink: 0;
 }
 
-.sidebar-item-delete {
-  opacity: 0;
+.sidebar-item-actions {
+  display: none;
+  align-items: center;
+  gap: calc(2px * var(--ui-scale));
+  flex-shrink: 0;
+}
+
+.sidebar-item:hover .sidebar-item-actions,
+.sidebar-item.active .sidebar-item-actions,
+.sidebar-item:focus-within .sidebar-item-actions {
+  display: flex;
+}
+
+.sidebar-item:hover .sidebar-item-badge,
+.sidebar-item.active .sidebar-item-badge,
+.sidebar-item:focus-within .sidebar-item-badge {
+  display: none;
+}
+
+.sidebar-item-action {
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -367,17 +419,21 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
 
-.sidebar-item:hover .sidebar-item-delete,
-.sidebar-item.active .sidebar-item-delete {
-  opacity: 1;
+.sidebar-item-action:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.1);
 }
 
-.sidebar-item-delete:hover {
+.sidebar-item-action--pin.is-pinned {
+  color: var(--accent-cyan);
+}
+
+.sidebar-item-action--delete:hover {
   color: var(--accent-danger);
-  background: rgba(251, 113, 133, 0.12);
+  background: rgba(251, 113, 133, 0.14);
 }
 
 .sidebar-footer {
@@ -2240,6 +2296,42 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
   color: var(--text-secondary);
 }
 
+.backup-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(10px * var(--ui-scale));
+  flex-wrap: wrap;
+  padding: calc(10px * var(--ui-scale)) calc(12px * var(--ui-scale));
+  border-radius: calc(12px * var(--ui-scale));
+  border: 1px solid var(--border-glass-strong);
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.backup-card-info {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3px * var(--ui-scale));
+  flex: 1;
+  min-width: calc(180px * var(--ui-scale));
+}
+
+.backup-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6px * var(--ui-scale));
+  font-size: calc(12.5px * var(--text-scale));
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.backup-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(7px * var(--ui-scale));
+  flex-wrap: wrap;
+}
+
 .checkbox-row {
   display: flex;
   align-items: center;
@@ -3163,9 +3255,21 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
   }
 }
 
-@media (hover: none) {
+@media (hover: none), (pointer: coarse) {
   .user-msg-actions {
     opacity: 0.9;
+  }
+
+  .sidebar-item-actions {
+    display: flex;
+  }
+
+  .sidebar-item-badge {
+    display: none;
+  }
+
+  .sidebar-item-action {
+    padding: calc(5px * var(--ui-scale));
   }
 }
 
@@ -3319,6 +3423,34 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
 :root[data-theme='editorial-ivory'] .sidebar-item-badge {
   background: rgba(225, 29, 72, 0.12);
   color: #be123c;
+}
+
+:root[data-theme='editorial-ivory'] .sidebar-group-label--pinned {
+  color: #1d4ed8;
+}
+
+:root[data-theme='editorial-ivory'] .sidebar-item.editing {
+  background: rgba(29, 78, 216, 0.08);
+  border-color: rgba(29, 78, 216, 0.36);
+}
+
+:root[data-theme='editorial-ivory'] .sidebar-item-rename-input {
+  background: #ffffff;
+  border-color: rgba(29, 78, 216, 0.42);
+  color: #0f172a;
+}
+
+:root[data-theme='editorial-ivory'] .sidebar-item-action:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+:root[data-theme='editorial-ivory'] .sidebar-item-action--pin.is-pinned {
+  color: #1d4ed8;
+}
+
+:root[data-theme='editorial-ivory'] .sidebar-item-action--delete:hover {
+  color: #be123c;
+  background: rgba(225, 29, 72, 0.1);
 }
 
 :root[data-theme='editorial-ivory'] .glass-icon-btn {
@@ -3746,6 +3878,11 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
 :root[data-theme='editorial-ivory'] .json-dropzone {
   border-color: rgba(29, 78, 216, 0.32);
   background: rgba(29, 78, 216, 0.05);
+}
+
+:root[data-theme='editorial-ivory'] .backup-card {
+  background: rgba(15, 23, 42, 0.03);
+  border-color: rgba(15, 23, 42, 0.12);
 }
 
 :root[data-theme='editorial-ivory'] .settings-key-row--saved {
@@ -4184,4 +4321,20 @@ svg.lucide[width="28"] { width: calc(28px * var(--ui-scale)); height: calc(28px 
 :root[data-theme='obsidian-mono'] .user-edit-box {
   background: rgba(18, 18, 22, 0.96);
   border-color: rgba(255, 255, 255, 0.24);
+}
+
+:root[data-theme='obsidian-mono'] .sidebar-item.editing {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.26);
+}
+
+:root[data-theme='obsidian-mono'] .sidebar-item-rename-input {
+  background: #09090b;
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #fafafa;
+}
+
+:root[data-theme='obsidian-mono'] .backup-card {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.12);
 }

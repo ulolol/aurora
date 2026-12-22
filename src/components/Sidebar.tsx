@@ -1,7 +1,19 @@
-import React, { useMemo, useState } from 'react';
-import { FileBarChart2, MessageSquare, Plus, Search, Trash2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Download,
+  FileBarChart2,
+  MessageSquare,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { ApiSettings, Conversation } from '../types/aurora';
 import { ServerKeyFlags } from '../lib/auth';
+import { groupConversationsForSidebar } from '../lib/storage';
 import { AuroraOrb } from './AuroraOrb';
 
 interface SidebarProps {
@@ -12,6 +24,9 @@ interface SidebarProps {
   onSelect: (id: string) => void;
   onNewChat: () => void;
   onDelete: (id: string) => void;
+  onTogglePin: (id: string) => void;
+  onRename: (id: string, nextTitle: string) => void;
+  onExportMarkdown: (conv: Conversation) => void;
   settings: ApiSettings;
   serverKeys?: ServerKeyFlags;
 }
@@ -24,42 +39,59 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelect,
   onNewChat,
   onDelete,
+  onTogglePin,
+  onRename,
+  onExportMarkdown,
   settings,
   serverKeys,
 }) => {
   const [filter, setFilter] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState('');
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  const cancelRenameRef = useRef(false);
+  const committedRenameRef = useRef(false);
 
-  const grouped = useMemo(() => {
-    const q = filter.trim().toLowerCase();
-    const filtered = q
-      ? conversations.filter(
-          (c) =>
-            c.title.toLowerCase().includes(q) ||
-            c.messages.some((m) => m.content.toLowerCase().includes(q))
-        )
-      : conversations;
+  const grouped = useMemo(
+    () => groupConversationsForSidebar(conversations, filter),
+    [conversations, filter]
+  );
 
-    const now = Date.now();
-    const oneDay = 24 * 60 * 60 * 1000;
-    const sevenDays = 7 * oneDay;
-
-    const today: Conversation[] = [];
-    const week: Conversation[] = [];
-    const older: Conversation[] = [];
-
-    for (const c of filtered) {
-      const age = now - c.updatedAt;
-      if (age < oneDay) today.push(c);
-      else if (age < sevenDays) week.push(c);
-      else older.push(c);
+  useEffect(() => {
+    if (!editingId) return;
+    const input = renameInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
     }
+  }, [editingId]);
 
-    return [
-      { label: 'Today', items: today },
-      { label: 'Previous 7 Days', items: week },
-      { label: 'Older', items: older },
-    ].filter((g) => g.items.length > 0);
-  }, [conversations, filter]);
+  const startRename = (conv: Conversation) => {
+    cancelRenameRef.current = false;
+    committedRenameRef.current = false;
+    setDraftTitle(conv.title);
+    setEditingId(conv.id);
+  };
+
+  const commitRename = (conv: Conversation) => {
+    if (cancelRenameRef.current) {
+      cancelRenameRef.current = false;
+      setEditingId(null);
+      return;
+    }
+    if (committedRenameRef.current) return;
+    committedRenameRef.current = true;
+    const trimmed = draftTitle.trim();
+    if (trimmed && trimmed !== conv.title) {
+      onRename(conv.id, trimmed);
+    }
+    setEditingId(null);
+  };
+
+  const cancelRename = () => {
+    cancelRenameRef.current = true;
+    setEditingId(null);
+  };
 
   return (
     <>
@@ -108,17 +140,30 @@ export const Sidebar: React.FC<SidebarProps> = ({
           ) : (
             grouped.map((group) => (
               <div key={group.label}>
-                <div className="sidebar-group-label">{group.label}</div>
+                <div
+                  className={`sidebar-group-label${
+                    group.label === 'Pinned' ? ' sidebar-group-label--pinned' : ''
+                  }`}
+                >
+                  {group.label === 'Pinned' && <Pin size={11} />}
+                  <span>{group.label}</span>
+                </div>
                 {group.items.map((conv) => {
                   const reportCount = conv.messages.filter((m) => Boolean(m.reportData)).length;
+                  const isEditing = editingId === conv.id;
                   return (
                     <div
                       key={conv.id}
                       role="button"
                       tabIndex={0}
-                      className={`sidebar-item ${conv.id === activeId ? 'active' : ''}`}
-                      onClick={() => onSelect(conv.id)}
+                      className={`sidebar-item ${conv.id === activeId ? 'active' : ''}${
+                        conv.pinned ? ' pinned' : ''
+                      }${isEditing ? ' editing' : ''}`}
+                      onClick={() => {
+                        if (!isEditing) onSelect(conv.id);
+                      }}
                       onKeyDown={(e) => {
+                        if (isEditing) return;
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           onSelect(conv.id);
@@ -126,25 +171,95 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       }}
                     >
                       {reportCount > 0 ? (
-                        <FileBarChart2 size={14} style={{ color: 'var(--accent-coral)', flexShrink: 0 }} />
+                        <FileBarChart2
+                          size={14}
+                          style={{ color: 'var(--accent-coral)', flexShrink: 0 }}
+                        />
                       ) : (
                         <MessageSquare size={14} style={{ flexShrink: 0 }} />
                       )}
-                      <span className="sidebar-item-title">{conv.title}</span>
-                      {reportCount > 0 && (
-                        <span className="sidebar-item-badge">{reportCount}</span>
+
+                      {isEditing ? (
+                        <input
+                          ref={renameInputRef}
+                          type="text"
+                          className="sidebar-item-rename-input"
+                          value={draftTitle}
+                          aria-label={`Rename ${conv.title}`}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          onClick={(e) => e.stopPropagation()}
+                          onBlur={() => commitRename(conv)}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              commitRename(conv);
+                            } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              cancelRename();
+                            }
+                          }}
+                        />
+                      ) : (
+                        <>
+                          <span className="sidebar-item-title">{conv.title}</span>
+                          {reportCount > 0 && (
+                            <span className="sidebar-item-badge">{reportCount}</span>
+                          )}
+                          <div className="sidebar-item-actions">
+                            <button
+                              type="button"
+                              className={`sidebar-item-action sidebar-item-action--pin${
+                                conv.pinned ? ' is-pinned' : ''
+                              }`}
+                              aria-label={`${conv.pinned ? 'Unpin' : 'Pin'} ${conv.title}`}
+                              title={conv.pinned ? 'Unpin' : 'Pin'}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onTogglePin(conv.id);
+                              }}
+                            >
+                              {conv.pinned ? <PinOff size={12} /> : <Pin size={12} />}
+                            </button>
+                            <button
+                              type="button"
+                              className="sidebar-item-action"
+                              aria-label={`Rename ${conv.title}`}
+                              title="Rename"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                startRename(conv);
+                              }}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="sidebar-item-action"
+                              aria-label={`Export ${conv.title} as Markdown`}
+                              title="Export .md"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onExportMarkdown(conv);
+                              }}
+                            >
+                              <Download size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="sidebar-item-action sidebar-item-action--delete"
+                              aria-label={`Delete ${conv.title}`}
+                              title="Delete"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onDelete(conv.id);
+                              }}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </>
                       )}
-                      <button
-                        type="button"
-                        className="sidebar-item-delete"
-                        aria-label={`Delete ${conv.title}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDelete(conv.id);
-                        }}
-                      >
-                        <Trash2 size={13} />
-                      </button>
                     </div>
                   );
                 })}
