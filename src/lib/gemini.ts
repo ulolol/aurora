@@ -7,6 +7,7 @@ import {
   GeminiPart,
   MemoryItem,
   ThinkingLevel,
+  TokenUsage,
 } from '../types/aurora';
 import { AuthExpiredError } from './auth';
 import { extractDomain } from './storage';
@@ -320,6 +321,96 @@ export function buildConversationContents(
   return contents;
 }
 
+export interface RawUsageMetadata {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  totalTokenCount?: number;
+}
+
+function toTokenCount(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    return undefined;
+  }
+  return Math.round(value);
+}
+
+/**
+ * Normalizes Gemini `usageMetadata` from a single SSE chunk or REST response.
+ * Note: Gemini SSE `usageMetadata` is cumulative within a single HTTP stream step.
+ */
+export function extractUsageMetadata(
+  raw: RawUsageMetadata | null | undefined
+): TokenUsage | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const prompt = toTokenCount(raw.promptTokenCount);
+  const candidates = toTokenCount(raw.candidatesTokenCount);
+  const thoughts = toTokenCount(raw.thoughtsTokenCount);
+  const totalRaw = toTokenCount(raw.totalTokenCount);
+
+  if (
+    prompt === undefined &&
+    candidates === undefined &&
+    thoughts === undefined &&
+    totalRaw === undefined
+  ) {
+    return undefined;
+  }
+
+  const promptTokens = prompt ?? 0;
+  const candidatesTokens = candidates ?? 0;
+  const thoughtsTokens = thoughts && thoughts > 0 ? thoughts : undefined;
+  const computedTotal = promptTokens + candidatesTokens + (thoughtsTokens ?? 0);
+  const totalTokens = totalRaw !== undefined ? totalRaw : computedTotal;
+
+  if (
+    promptTokens === 0 &&
+    candidatesTokens === 0 &&
+    thoughtsTokens === undefined &&
+    totalTokens === 0
+  ) {
+    return undefined;
+  }
+
+  return {
+    promptTokens,
+    candidatesTokens,
+    ...(thoughtsTokens !== undefined ? { thoughtsTokens } : {}),
+    totalTokens,
+  };
+}
+
+/**
+ * Sums final per-stream `TokenUsage` snapshots across sequential tool-calling iterations.
+ */
+export function sumTokenUsage(
+  steps: Array<TokenUsage | undefined>
+): TokenUsage | undefined {
+  let promptTokens = 0;
+  let candidatesTokens = 0;
+  let thoughtsTokens = 0;
+  let totalTokens = 0;
+  let count = 0;
+
+  for (const step of steps) {
+    if (!step) continue;
+    count += 1;
+    promptTokens += Math.max(0, Math.round(step.promptTokens || 0));
+    candidatesTokens += Math.max(0, Math.round(step.candidatesTokens || 0));
+    thoughtsTokens += Math.max(0, Math.round(step.thoughtsTokens || 0));
+    totalTokens += Math.max(0, Math.round(step.totalTokens || 0));
+  }
+
+  if (count === 0) return undefined;
+
+  return {
+    promptTokens,
+    candidatesTokens,
+    ...(thoughtsTokens > 0 ? { thoughtsTokens } : {}),
+    totalTokens: totalTokens || promptTokens + candidatesTokens + thoughtsTokens,
+  };
+}
+
 interface RawGeminiChunk {
   candidates?: Array<{
     content?: {
@@ -337,6 +428,7 @@ interface RawGeminiChunk {
     };
     finishReason?: string;
   }>;
+  usageMetadata?: RawUsageMetadata;
   error?: {
     code?: number;
     message?: string;
@@ -430,6 +522,7 @@ export interface StreamChatResult {
   thoughts: string;
   citations: Citation[];
   rawTurns: GeminiContent[];
+  usage?: TokenUsage;
 }
 
 export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamChatResult> {
@@ -472,6 +565,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
   let fullText = '';
   let fullThoughts = '';
   let allCitations: Citation[] = [];
+  const stepUsages: TokenUsage[] = [];
 
   const maxToolIterations = 5;
 
@@ -527,6 +621,7 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
     const decoder = new TextDecoder('utf-8');
     let lineBuffer = '';
     const turnParts: GeminiPart[] = [];
+    let stepUsage: TokenUsage | undefined;
     const pendingFunctionCalls: Array<{
       id?: string;
       name: string;
@@ -548,6 +643,12 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
 
       if (parsed.error?.message) {
         throw new Error(parsed.error.message);
+      }
+
+      const chunkUsage = extractUsageMetadata(parsed.usageMetadata);
+      if (chunkUsage) {
+        // Gemini usageMetadata is cumulative within a single HTTP stream step; keep latest snapshot.
+        stepUsage = chunkUsage;
       }
 
       const candidate = parsed.candidates?.[0];
@@ -595,6 +696,10 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
     }
     if (lineBuffer.trim()) {
       processLine(lineBuffer);
+    }
+
+    if (stepUsage) {
+      stepUsages.push(stepUsage);
     }
 
     if (turnParts.length > 0) {
@@ -659,11 +764,14 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
     onStatusChange('Synthesizing findings with AuroraAI...');
   }
 
+  const usage = sumTokenUsage(stepUsages);
+
   return {
     text: fullText,
     thoughts: fullThoughts,
     citations: allCitations,
     rawTurns: producedTurns,
+    ...(usage ? { usage } : {}),
   };
 }
 
@@ -678,6 +786,7 @@ export async function generateGeminiContent(opts: {
   prompt: string;
   systemInstruction?: string;
   useGoogleSearch?: boolean;
+  disableTools?: boolean;
   responseMimeType?: string;
   signal?: AbortSignal;
 }): Promise<{ text: string; citations: Citation[] }> {
@@ -689,6 +798,7 @@ export async function generateGeminiContent(opts: {
     prompt,
     systemInstruction,
     useGoogleSearch = false,
+    disableTools,
     responseMimeType,
     signal,
   } = opts;
@@ -700,7 +810,7 @@ export async function generateGeminiContent(opts: {
     mode: 'chat',
     systemInstruction,
     responseMimeType,
-    disableTools: !useGoogleSearch,
+    disableTools: disableTools ?? !useGoogleSearch,
   });
 
   const response = useServerProxy

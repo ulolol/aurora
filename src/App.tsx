@@ -36,13 +36,22 @@ import {
   saveSpaces,
 } from './lib/storage';
 import { parseRememberCommand } from './lib/spaces';
+import {
+  buildAutoTitlePrompt,
+  cleanGeneratedTitle,
+  shouldApplyAutoTitle,
+} from './lib/commands';
 import { downloadTextFile, slugifyFilename } from './lib/generators/shared';
 import {
   MAX_ATTACHMENT_BYTES,
   readFilesAsAttachments,
   truncateHistoryForUserEdit,
 } from './lib/files';
-import { buildConversationContents, streamGeminiChat } from './lib/gemini';
+import {
+  buildConversationContents,
+  generateGeminiContent,
+  streamGeminiChat,
+} from './lib/gemini';
 import { runDeepResearch } from './lib/deepResearch';
 import { generateGeminiImage, ReferenceImageInput } from './lib/imageGen';
 import { extractImageDirectives } from './lib/replySegments';
@@ -67,6 +76,7 @@ import { MessageItem } from './components/MessageItem';
 import { Composer } from './components/Composer';
 import { SettingsModal } from './components/SettingsModal';
 import { SpacesModal } from './components/SpacesModal';
+import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ArtifactStudioModal } from './components/ArtifactStudioModal';
 import { LightboxItem, VisualLightboxModal } from './components/VisualLightboxModal';
 import { CodePreviewItem, CodePreviewModal } from './components/CodePreviewModal';
@@ -96,6 +106,7 @@ export function App() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [spacesOpen, setSpacesOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
   const [mode, setMode] = useState<ChatMode>('chat');
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(settings.thinkingLevel);
@@ -128,6 +139,7 @@ export function App() {
   const [codePreviewItem, setCodePreviewItem] = useState<CodePreviewItem | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const autoTitleControllersRef = useRef<Set<AbortController>>(new Set());
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -194,6 +206,97 @@ export function App() {
   useEffect(() => {
     saveActiveSpaceId(activeSpaceId);
   }, [activeSpaceId]);
+
+  useEffect(() => {
+    const controllers = autoTitleControllersRef.current;
+    return () => {
+      for (const ctrl of controllers) {
+        ctrl.abort();
+      }
+      controllers.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (authState.status !== 'unlocked') return;
+
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const isMod = e.metaKey || e.ctrlKey;
+      const key = e.key.toLowerCase();
+
+      // Cmd/Ctrl+K toggles Command Palette even while typing in inputs
+      if (isMod && !e.altKey && !e.shiftKey && key === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((v) => !v);
+        return;
+      }
+
+      // Cmd/Ctrl+Shift+O starts a new chat
+      if (isMod && e.shiftKey && !e.altKey && key === 'o') {
+        e.preventDefault();
+        if (!isBusy) {
+          setCommandPaletteOpen(false);
+          setActiveId(null);
+          setInputText('');
+          setAttachments([]);
+          if (window.innerWidth <= 820) setSidebarOpen(false);
+        }
+        return;
+      }
+
+      // Cmd/Ctrl+B toggles the sidebar
+      if (isMod && !e.shiftKey && !e.altKey && key === 'b') {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+        return;
+      }
+
+      // Cmd/Ctrl+, toggles Settings
+      if (isMod && !e.shiftKey && !e.altKey && e.key === ',') {
+        e.preventDefault();
+        setCommandPaletteOpen(false);
+        setSettingsOpen((v) => !v);
+        return;
+      }
+
+      // '/' focuses composer when not typing in a form control and no modal is open
+      if (!isMod && !e.altKey && !e.shiftKey && e.key === '/') {
+        const anyModalOpen =
+          commandPaletteOpen ||
+          settingsOpen ||
+          spacesOpen ||
+          Boolean(studioReport) ||
+          Boolean(lightboxItem) ||
+          Boolean(codePreviewItem);
+        if (anyModalOpen) return;
+
+        const target = e.target as HTMLElement | null;
+        const tag = target?.tagName?.toLowerCase() ?? '';
+        const isEditable =
+          tag === 'input' ||
+          tag === 'textarea' ||
+          tag === 'select' ||
+          Boolean(target?.isContentEditable);
+        if (isEditable) return;
+
+        e.preventDefault();
+        textareaRef.current?.focus();
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [
+    authState.status,
+    codePreviewItem,
+    commandPaletteOpen,
+    isBusy,
+    lightboxItem,
+    settingsOpen,
+    spacesOpen,
+    studioReport,
+  ]);
 
   useEffect(() => {
     if (isBusy) {
@@ -804,13 +907,16 @@ export function App() {
       ? spaces.find((s) => s.id === targetConvSpaceId) ?? null
       : null;
 
+    const isNewChat = !targetConvId;
+    let initialTitle = '';
+
     if (!targetConvId) {
-      const title =
+      initialTitle =
         promptText.trim().slice(0, 52) ||
         (promptAttachments[0]?.name ? `File: ${promptAttachments[0].name}` : 'New Chat');
       const newConv: Conversation = {
         id: convId,
-        title,
+        title: initialTitle,
         createdAt: now,
         updatedAt: now,
         mode,
@@ -839,6 +945,50 @@ export function App() {
     isNearBottomRef.current = true;
     setShowScrollBottom(false);
     setIsBusy(true);
+
+    const fireAutoTitle = (assistantText: string) => {
+      if (!isNewChat || !initialTitle || controller.signal.aborted) return;
+      if (!assistantText.trim()) return;
+
+      const titleCtrl = new AbortController();
+      autoTitleControllersRef.current.add(titleCtrl);
+
+      void generateGeminiContent({
+        apiKey: settings.geminiKey,
+        useServerProxy: useServerGeminiProxy,
+        model: settings.model,
+        thinkingLevel: 'minimal',
+        prompt: buildAutoTitlePrompt(promptText, assistantText),
+        useGoogleSearch: false,
+        disableTools: true,
+        signal: titleCtrl.signal,
+      })
+        .then((res) => {
+          const candidate = cleanGeneratedTitle(res.text);
+          if (!candidate || titleCtrl.signal.aborted) return;
+          setConversations((prev) =>
+            prev.map((c) => {
+              if (c.id !== convId) return c;
+              if (
+                !shouldApplyAutoTitle({
+                  conversation: c,
+                  initialTitle,
+                  candidateTitle: candidate,
+                })
+              ) {
+                return c;
+              }
+              return { ...c, title: candidate };
+            })
+          );
+        })
+        .catch(() => {
+          // Silently ignore auto-title errors and never trigger auth lock
+        })
+        .finally(() => {
+          autoTitleControllersRef.current.delete(titleCtrl);
+        });
+    };
 
     try {
       if (mode === 'image') {
@@ -965,6 +1115,8 @@ export function App() {
           statusText: undefined,
         }));
 
+        fireAutoTitle(reportData.title || reportData.rawMarkdown);
+
         if (reportFormatChoice !== 'ask') {
           setStudioReport(reportData);
           setStudioFormat(reportFormatChoice);
@@ -1032,6 +1184,7 @@ export function App() {
           thoughts: result.thoughts || m.thoughts,
           citations: result.citations,
           rawTurns: result.rawTurns,
+          usage: result.usage,
         }));
 
         await generateAndPersistInlineImages({
@@ -1047,6 +1200,8 @@ export function App() {
           isStreaming: false,
           statusText: undefined,
         }));
+
+        fireAutoTitle(finalText);
       }
     } catch (err) {
       if (err instanceof AuthExpiredError) {
@@ -1266,6 +1421,7 @@ export function App() {
           onToggleDeepResearch={() =>
             setMode((prev) => (prev === 'deep-research' ? 'chat' : 'deep-research'))
           }
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenSpaces={() => setSpacesOpen(true)}
           activeSpace={effectiveSpace}
@@ -1389,6 +1545,46 @@ export function App() {
           textareaRef={textareaRef}
         />
       </main>
+
+      <CommandPaletteModal
+        open={commandPaletteOpen}
+        onClose={() => setCommandPaletteOpen(false)}
+        conversations={conversations}
+        activeConversationId={activeId}
+        spaces={spaces}
+        activeSpaceId={effectiveSpace?.id ?? null}
+        mode={mode}
+        theme={settings.defaultReportTheme}
+        sidebarOpen={sidebarOpen}
+        canLock={!authState.devBypass}
+        canExportCurrent={Boolean(activeConversation)}
+        isBusy={isBusy}
+        onNewChat={handleNewChat}
+        onToggleDeepResearch={() =>
+          setMode((prev) => (prev === 'deep-research' ? 'chat' : 'deep-research'))
+        }
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onOpenSpaces={() => setSpacesOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onExportCurrentMarkdown={() => {
+          if (activeConversation) handleExportConversationMarkdown(activeConversation);
+        }}
+        onLock={!authState.devBypass ? () => void handleLock() : undefined}
+        onSelectMode={(nextMode) => setMode(nextMode)}
+        onSelectTheme={(nextTheme) =>
+          handleSaveSettings({ ...settings, defaultReportTheme: nextTheme })
+        }
+        onSelectSpace={(spaceId) => handleSelectActiveSpace(spaceId)}
+        onSelectConversation={(id) => {
+          if (isBusy) return;
+          setActiveId(id);
+          const picked = conversations.find((c) => c.id === id);
+          if (picked?.spaceId && spaces.some((s) => s.id === picked.spaceId)) {
+            setActiveSpaceId(picked.spaceId);
+          }
+          if (window.innerWidth <= 820) setSidebarOpen(false);
+        }}
+      />
 
       <SettingsModal
         key={settingsOpen ? 'open' : 'closed'}

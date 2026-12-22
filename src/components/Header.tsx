@@ -1,7 +1,8 @@
 import React from 'react';
-import { Lock, Menu, Plus, Settings, Sparkles } from 'lucide-react';
+import { Lock, Menu, Plus, Search, Settings, Sparkles } from 'lucide-react';
 import { ApiSettings, AuroraSpace, ChatMode } from '../types/aurora';
 import { ServerKeyFlags } from '../lib/auth';
+import { isApplePlatform } from '../lib/commands';
 import { resolveSpaceColorKey } from '../lib/spaces';
 import { SpaceGlyph } from './SpacesModal';
 
@@ -11,6 +12,7 @@ interface HeaderProps {
   onNewChat: () => void;
   mode: ChatMode;
   onToggleDeepResearch: () => void;
+  onOpenCommandPalette: () => void;
   onOpenSettings: () => void;
   onOpenSpaces: () => void;
   activeSpace: AuroraSpace | null;
@@ -25,6 +27,7 @@ export const Header: React.FC<HeaderProps> = ({
   onNewChat,
   mode,
   onToggleDeepResearch,
+  onOpenCommandPalette,
   onOpenSettings,
   onOpenSpaces,
   activeSpace,
@@ -34,6 +37,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const isDeepResearch = mode === 'deep-research';
   const missingKey = !settings.geminiKey.trim() && !serverKeys?.gemini;
+  const shortcutLabel = isApplePlatform() ? '⌘K' : 'Ctrl K';
 
   return (
     <header className="aurora-header">
@@ -80,6 +84,17 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="header-right">
+        <button
+          type="button"
+          className="header-cmd-btn"
+          onClick={onOpenCommandPalette}
+          aria-label="Open command palette"
+          title={`Command palette (${shortcutLabel})`}
+        >
+          <Search size={14} />
+          <kbd className="header-kbd-hint">{shortcutLabel}</kbd>
+        </button>
+
         <button
           type="button"
           className={`warm-cta-pill ${isDeepResearch ? '' : 'inactive'}`}

@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { ChatMessage, ReportFormat, ReportTheme, ResearchReportData } from '../types/aurora';
 import { formatBytes } from '../lib/storage';
+import { formatTokenCount, formatTokenTooltip } from '../lib/commands';
 import { summarizeMemorySnippet } from '../lib/spaces';
 import { downloadTextFile, safeHttpUrl, slugifyFilename } from '../lib/generators/shared';
 import { buildSlideDeckHtml } from '../lib/generators/slideDeckGenerator';
@@ -834,6 +835,15 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {!message.isStreaming && (
           <div className="msg-actions">
             <span>{timeLabel}</span>
+            {message.usage && (
+              <span
+                className="token-pill"
+                title={formatTokenTooltip(message.usage)}
+                aria-label={`Token usage: ${formatTokenTooltip(message.usage)}`}
+              >
+                {formatTokenCount(message.usage.totalTokens)}
+              </span>
+            )}
             <button type="button" className="msg-action-btn" onClick={handleCopy}>
               {copied ? <Check size={12} /> : <Copy size={12} />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
