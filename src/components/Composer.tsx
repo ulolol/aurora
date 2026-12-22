@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowUp,
   GraduationCap,
   Image as ImageIcon,
@@ -23,6 +24,7 @@ import {
   ThinkingLevel,
 } from '../types/aurora';
 import { IMAGE_MODEL_OPTIONS } from '../lib/imageGen';
+import { extractClipboardFiles, readFilesAsAttachments } from '../lib/files';
 import { formatBytes } from '../lib/storage';
 import { AuroraOrb } from './AuroraOrb';
 
@@ -60,6 +62,8 @@ interface ComposerProps {
   attachments: Attachment[];
   onAddAttachments: (files: Attachment[]) => void;
   onRemoveAttachment: (id: string) => void;
+  fileNotice?: string | null;
+  onDismissFileNotice?: () => void;
   isBusy: boolean;
   onSend: () => void;
   onStop: () => void;
@@ -90,6 +94,8 @@ export const Composer: React.FC<ComposerProps> = ({
   attachments,
   onAddAttachments,
   onRemoveAttachment,
+  fileNotice,
+  onDismissFileNotice,
   isBusy,
   onSend,
   onStop,
@@ -97,7 +103,27 @@ export const Composer: React.FC<ComposerProps> = ({
   textareaRef,
 }) => {
   const [listening, setListening] = useState(false);
+  const [localNotice, setLocalNotice] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+
+  const activeNotice = localNotice || fileNotice || null;
+
+  const dismissNotice = () => {
+    setLocalNotice(null);
+    onDismissFileNotice?.();
+  };
+
+  const ingestFiles = async (files: FileList | File[]) => {
+    const { attachments: loaded, rejected } = await readFilesAsAttachments(files);
+    if (loaded.length > 0) {
+      onAddAttachments(loaded);
+    }
+    if (rejected.length > 0) {
+      setLocalNotice(rejected.map((r) => r.message).join(' '));
+    } else {
+      dismissNotice();
+    }
+  };
 
   const SpeechRecognitionCtor =
     typeof window !== 'undefined'
@@ -125,32 +151,19 @@ export const Composer: React.FC<ComposerProps> = ({
     const fileList = e.target.files;
     if (!fileList || fileList.length === 0) return;
 
-    const readPromises = Array.from(fileList).map(
-      (file) =>
-        new Promise<Attachment>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => {
-            const dataUrl = String(reader.result || '');
-            const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl;
-            resolve({
-              id: `att-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-              name: file.name,
-              mimeType: file.type || 'application/octet-stream',
-              size: file.size,
-              base64,
-            });
-          };
-          reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
-          reader.readAsDataURL(file);
-        })
-    );
-
     try {
-      const loaded = await Promise.all(readPromises);
-      onAddAttachments(loaded);
+      await ingestFiles(fileList);
     } finally {
       e.target.value = '';
     }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = extractClipboardFiles(e.clipboardData);
+    if (files.length === 0) return;
+    if (isBusy) return;
+    e.preventDefault();
+    void ingestFiles(files);
   };
 
   const toggleVoice = () => {
@@ -194,6 +207,21 @@ export const Composer: React.FC<ComposerProps> = ({
               : ''
         }`}
       >
+        {activeNotice && (
+          <div className="composer-notice" role="alert">
+            <AlertCircle size={13} className="composer-notice-icon" />
+            <span className="composer-notice-text">{activeNotice}</span>
+            <button
+              type="button"
+              className="composer-notice-close"
+              onClick={dismissNotice}
+              aria-label="Dismiss attachment warning"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         {attachments.length > 0 && (
           <div className="composer-attachments">
             {attachments.map((att) => (
@@ -241,6 +269,7 @@ export const Composer: React.FC<ComposerProps> = ({
             }
             value={value}
             onChange={(e) => onChange(e.target.value)}
+            onPaste={handlePaste}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();

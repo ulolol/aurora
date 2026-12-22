@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react';
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Brain,
@@ -12,6 +12,7 @@ import {
   FileText,
   Globe,
   Paperclip,
+  Pencil,
   Presentation,
   RefreshCw,
   Sparkles,
@@ -43,8 +44,10 @@ const EmbeddedMermaidBlock = React.lazy(() => import('./EmbeddedMermaidBlock'));
 interface MessageItemProps {
   message: ChatMessage;
   defaultTheme: ReportTheme;
+  isBusy?: boolean;
   onOpenArtifact: (report: ResearchReportData, format: ReportFormat) => void;
   onRegenerate?: () => void;
+  onEditUserMessage?: (nextContent: string) => void;
   onRegenerateImage?: (imageKey: string) => void;
   onOpenLightbox?: (item: LightboxItem) => void;
   onOpenCodePreview?: (item: CodePreviewItem) => void;
@@ -54,8 +57,10 @@ interface MessageItemProps {
 export const MessageItem: React.FC<MessageItemProps> = ({
   message,
   defaultTheme,
+  isBusy = false,
   onOpenArtifact,
   onRegenerate,
+  onEditUserMessage,
   onRegenerateImage,
   onOpenLightbox,
   onOpenCodePreview,
@@ -67,6 +72,9 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [liveElapsedSec, setLiveElapsedSec] = useState(1);
   const [waitingWord, setWaitingWord] = useState<string>(() => pickRandomWaitingWord());
   const [glyphIdx, setGlyphIdx] = useState<number>(0);
+  const [isEditing, setIsEditing] = useState(false);
+  const [draftText, setDraftText] = useState(message.content);
+  const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const progress = message.researchProgress;
   const showProgressCard =
@@ -190,6 +198,24 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     );
   };
 
+  useEffect(() => {
+    if (!isEditing) return;
+    const el = editTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    const maxPx = parseFloat(getComputedStyle(el).maxHeight) || 320;
+    el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
+  }, [isEditing, draftText]);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const el = editTextareaRef.current;
+    if (!el) return;
+    el.focus();
+    const len = el.value.length;
+    el.setSelectionRange(len, len);
+  }, [isEditing]);
+
   const timeLabel = useMemo(() => {
     try {
       return new Date(message.createdAt).toLocaleTimeString([], {
@@ -202,15 +228,47 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   }, [message.createdAt]);
 
   if (message.role === 'user') {
-    const imageAttachments = (message.attachments || []).filter(
+    const allAttachments = message.attachments || [];
+    const imageAttachments = allAttachments.filter(
       (att) => att.mimeType.startsWith('image/') && att.base64
     );
-    const otherAttachments = (message.attachments || []).filter(
+    const otherAttachments = allAttachments.filter(
       (att) => !(att.mimeType.startsWith('image/') && att.base64)
     );
+    const hasMissingAttachmentData = allAttachments.some((att) => !att.base64);
+    const canSubmitEdit = !isBusy && draftText.trim().length > 0;
+
+    const handleUserCopy = async () => {
+      try {
+        await navigator.clipboard.writeText(message.content);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
+      } catch {
+        // Ignore clipboard failures
+      }
+    };
+
+    const startEditing = () => {
+      if (isBusy || !onEditUserMessage) return;
+      setDraftText(message.content);
+      setIsEditing(true);
+    };
+
+    const cancelEditing = () => {
+      setIsEditing(false);
+      setDraftText(message.content);
+    };
+
+    const submitEditing = () => {
+      if (!canSubmitEdit || !onEditUserMessage) return;
+      const next = draftText.trim();
+      setIsEditing(false);
+      onEditUserMessage(next);
+    };
+
     return (
-      <div className="message-row user">
-        <div className="user-bubble-wrap">
+      <div className={`message-row user${isEditing ? ' editing' : ''}`}>
+        <div className={`user-bubble-wrap${isEditing ? ' is-editing' : ''}`}>
           {imageAttachments.length > 0 && (
             <div className="user-image-thumbs">
               {imageAttachments.map((att) => (
@@ -244,8 +302,83 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               ))}
             </div>
           )}
-          <div className="user-bubble">{message.content}</div>
-          <div className="msg-meta">
+          {isEditing ? (
+            <div className="user-edit-box">
+              <textarea
+                ref={editTextareaRef}
+                className="user-edit-textarea"
+                rows={2}
+                value={draftText}
+                onChange={(e) => setDraftText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    cancelEditing();
+                  } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    submitEditing();
+                  }
+                }}
+                disabled={isBusy}
+                aria-label="Edit message"
+              />
+              {hasMissingAttachmentData && (
+                <div className="user-edit-hint">
+                  Original file data isn&apos;t kept after reload; text will be resent with file names only.
+                </div>
+              )}
+              <div className="user-edit-actions">
+                <span className="user-edit-shortcut">Esc to cancel • ⌘/Ctrl+Enter to send</span>
+                <div className="user-edit-btns">
+                  <button
+                    type="button"
+                    className="btn-ghost user-edit-btn"
+                    onClick={cancelEditing}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-primary user-edit-btn"
+                    onClick={submitEditing}
+                    disabled={!canSubmitEdit}
+                  >
+                    Save &amp; Resend
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="user-bubble">{message.content}</div>
+          )}
+          <div className="msg-meta user-msg-meta">
+            {!isEditing && (
+              <div className="user-msg-actions">
+                <button
+                  type="button"
+                  className="msg-action-btn user-action-btn"
+                  onClick={() => void handleUserCopy()}
+                  aria-label="Copy message"
+                  title="Copy message"
+                >
+                  {copied ? <Check size={12} /> : <Copy size={12} />}
+                  <span>{copied ? 'Copied' : 'Copy'}</span>
+                </button>
+                {onEditUserMessage && (
+                  <button
+                    type="button"
+                    className="msg-action-btn user-action-btn"
+                    onClick={startEditing}
+                    disabled={isBusy}
+                    aria-label="Edit message"
+                    title="Edit & resend"
+                  >
+                    <Pencil size={12} />
+                    <span>Edit</span>
+                  </button>
+                )}
+              </div>
+            )}
             {message.mode === 'deep-research' && (
               <span style={{ color: 'var(--accent-coral)', fontWeight: 600 }}>Deep Research</span>
             )}

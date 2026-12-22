@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDown, UploadCloud } from 'lucide-react';
 import {
   ApiSettings,
   Attachment,
@@ -16,11 +17,17 @@ import {
 } from './types/aurora';
 import {
   applyDocumentTheme,
+  formatBytes,
   loadConversations,
   loadSettings,
   saveConversations,
   saveSettings,
 } from './lib/storage';
+import {
+  MAX_ATTACHMENT_BYTES,
+  readFilesAsAttachments,
+  truncateHistoryForUserEdit,
+} from './lib/files';
 import { buildConversationContents, streamGeminiChat } from './lib/gemini';
 import { runDeepResearch } from './lib/deepResearch';
 import { generateGeminiImage, ReferenceImageInput } from './lib/imageGen';
@@ -84,6 +91,9 @@ export function App() {
 
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [fileNotice, setFileNotice] = useState<string | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
 
   const [studioReport, setStudioReport] = useState<ResearchReportData | null>(null);
@@ -95,6 +105,11 @@ export function App() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const dragCounterRef = useRef(0);
+  const isNearBottomRef = useRef(true);
+  const lastActiveIdRef = useRef<string | null>(activeId);
+
+  const SCROLL_BOTTOM_THRESHOLD_PX = 80;
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeId) ?? null,
@@ -137,10 +152,105 @@ export function App() {
   }, [conversations]);
 
   useEffect(() => {
+    if (isBusy) {
+      dragCounterRef.current = 0;
+      setIsDraggingFiles(false);
+    }
+  }, [isBusy]);
+
+  const lastMessage = activeConversation?.messages[activeConversation.messages.length - 1];
+  const scrollSignal = `${activeConversation?.messages.length ?? 0}:${lastMessage?.content.length ?? 0}:${lastMessage?.thoughts?.length ?? 0}:${lastMessage?.generatedImages?.length ?? 0}:${lastMessage?.researchProgress?.steps.filter((s) => s.status === 'done').length ?? 0}:${Boolean(lastMessage?.reportData)}`;
+
+  useEffect(() => {
+    const convChanged = lastActiveIdRef.current !== activeId;
+    lastActiveIdRef.current = activeId;
+
+    const el = stageRef.current;
+    if (convChanged) {
+      isNearBottomRef.current = true;
+      setShowScrollBottom(false);
+      if (el && activeConversation && activeConversation.messages.length > 0) {
+        requestAnimationFrame(() => {
+          el.scrollTo({ top: el.scrollHeight, behavior: 'auto' });
+        });
+      }
+      return;
+    }
+
+    if (!el || !activeConversation || activeConversation.messages.length === 0) {
+      setShowScrollBottom(false);
+      return;
+    }
+
+    if (isNearBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight, behavior: isBusy ? 'auto' : 'smooth' });
+    }
+  }, [activeId, scrollSignal, isBusy, activeConversation]);
+
+  const handleStageScroll = () => {
     const el = stageRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [activeConversation?.messages.length, isBusy]);
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    const near = distanceFromBottom <= SCROLL_BOTTOM_THRESHOLD_PX;
+    isNearBottomRef.current = near;
+    const hasMessages = Boolean(activeConversation && activeConversation.messages.length > 0);
+    setShowScrollBottom(!near && hasMessages);
+  };
+
+  const scrollToBottom = () => {
+    const el = stageRef.current;
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
+    el?.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  };
+
+  const hasDraggedFiles = (e: React.DragEvent<HTMLElement>): boolean =>
+    Array.from(e.dataTransfer?.types ?? []).includes('Files');
+
+  const handleMainDragEnter = (e: React.DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    if (isBusy) return;
+    dragCounterRef.current += 1;
+    setIsDraggingFiles(true);
+  };
+
+  const handleMainDragOver = (e: React.DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = isBusy ? 'none' : 'copy';
+    }
+  };
+
+  const handleMainDragLeave = (e: React.DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setIsDraggingFiles(false);
+    }
+  };
+
+  const handleMainDrop = async (e: React.DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(e)) return;
+    e.preventDefault();
+    dragCounterRef.current = 0;
+    setIsDraggingFiles(false);
+    if (isBusy) return;
+    const files = e.dataTransfer?.files;
+    if (!files || files.length === 0) return;
+
+    const { attachments: loaded, rejected } = await readFilesAsAttachments(files);
+    if (loaded.length > 0) {
+      setAttachments((prev) => [...prev, ...loaded]);
+    }
+    if (rejected.length > 0) {
+      setFileNotice(rejected.map((r) => r.message).join(' '));
+    } else {
+      setFileNotice(null);
+    }
+  };
 
   const handleSaveSettings = (next: ApiSettings) => {
     setSettings(next);
@@ -404,6 +514,8 @@ export function App() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
     setIsBusy(true);
 
     try {
@@ -544,6 +656,8 @@ export function App() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
     setIsBusy(true);
 
     try {
@@ -827,6 +941,21 @@ export function App() {
     );
   };
 
+  const handleEditUserMessage = (userMsgIndex: number, nextContent: string) => {
+    if (!activeConversation || isBusy) return;
+    const truncated = truncateHistoryForUserEdit(activeConversation.messages, userMsgIndex);
+    if (!truncated) return;
+    const trimmed = nextContent.trim();
+    if (!trimmed) return;
+
+    void executePrompt(
+      trimmed,
+      truncated.originalUserMessage.attachments || [],
+      activeConversation.id,
+      truncated.baseHistory
+    );
+  };
+
   const handleStop = () => {
     abortRef.current?.abort();
   };
@@ -883,7 +1012,27 @@ export function App() {
         serverKeys={authState.serverKeys}
       />
 
-      <main className="aurora-main">
+      <main
+        className="aurora-main"
+        onDragEnter={handleMainDragEnter}
+        onDragOver={handleMainDragOver}
+        onDragLeave={handleMainDragLeave}
+        onDrop={(e) => void handleMainDrop(e)}
+      >
+        {isDraggingFiles && !isBusy && (
+          <div className="drop-overlay" aria-hidden="true">
+            <div className="drop-overlay-card">
+              <div className="drop-overlay-icon">
+                <UploadCloud size={28} />
+              </div>
+              <div className="drop-overlay-title">Drop files to attach</div>
+              <div className="drop-overlay-sub">
+                Images, PDFs, audio, code &amp; docs up to {formatBytes(MAX_ATTACHMENT_BYTES, 0)} each
+              </div>
+            </div>
+          </div>
+        )}
+
         <Header
           sidebarOpen={sidebarOpen}
           onToggleSidebar={() => setSidebarOpen((v) => !v)}
@@ -898,7 +1047,7 @@ export function App() {
           settings={settings}
         />
 
-        <div className="aurora-stage" ref={stageRef}>
+        <div className="aurora-stage" ref={stageRef} onScroll={handleStageScroll}>
           <div className="stage-inner">
             {!activeConversation || activeConversation.messages.length === 0 ? (
               <WelcomeHero
@@ -918,6 +1067,7 @@ export function App() {
                     key={msg.id}
                     message={msg}
                     defaultTheme={settings.defaultReportTheme}
+                    isBusy={isBusy}
                     onOpenArtifact={(report, fmt) => {
                       setStudioReport(report);
                       setStudioFormat(fmt);
@@ -925,6 +1075,11 @@ export function App() {
                     onRegenerate={
                       msg.role === 'assistant' && !msg.isStreaming
                         ? () => handleRegenerate(idx)
+                        : undefined
+                    }
+                    onEditUserMessage={
+                      msg.role === 'user' && !isBusy
+                        ? (nextContent) => handleEditUserMessage(idx, nextContent)
                         : undefined
                     }
                     onRegenerateImage={
@@ -946,6 +1101,20 @@ export function App() {
             )}
           </div>
         </div>
+
+        {showScrollBottom && activeConversation && activeConversation.messages.length > 0 && (
+          <div className="scroll-bottom-anchor">
+            <button
+              type="button"
+              className="scroll-bottom-btn"
+              onClick={scrollToBottom}
+              aria-label="Jump to bottom"
+            >
+              <ArrowDown size={13} />
+              <span>Jump to bottom</span>
+            </button>
+          </div>
+        )}
 
         <Composer
           value={inputText}
@@ -972,6 +1141,8 @@ export function App() {
           onRemoveAttachment={(id) =>
             setAttachments((prev) => prev.filter((a) => a.id !== id))
           }
+          fileNotice={fileNotice}
+          onDismissFileNotice={() => setFileNotice(null)}
           isBusy={isBusy}
           onSend={handleSend}
           onStop={handleStop}
