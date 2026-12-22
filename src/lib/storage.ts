@@ -1,5 +1,6 @@
 import {
   ApiSettings,
+  AuroraSpace,
   ChatMode,
   Conversation,
   DeepResearchAgentId,
@@ -7,6 +8,7 @@ import {
   GeneratedImageAsset,
   ImageAspectRatio,
   ImageModelId,
+  MemoryItem,
   ReportFormatChoice,
   ReportTheme,
   ThinkingLevel,
@@ -15,6 +17,9 @@ import { safeHttpUrl } from './generators/shared';
 
 const CONVERSATIONS_KEY = 'aurora_v2_conversations';
 const SETTINGS_KEY = 'aurora_v2_settings';
+const SPACES_KEY = 'aurora_v2_spaces';
+const MEMORIES_KEY = 'aurora_v2_memories';
+const ACTIVE_SPACE_KEY = 'aurora_v2_active_space';
 
 export const VALID_IMAGE_MODELS: ImageModelId[] = [
   'gemini-3.1-flash-image-preview',
@@ -80,6 +85,7 @@ export const BACKUP_PREFERENCE_KEYS = [
   'defaultReportTheme',
   'imageModel',
   'defaultImageAspectRatio',
+  'memoryEnabled',
 ] as const;
 
 export type BackupPreferenceKey = (typeof BACKUP_PREFERENCE_KEYS)[number];
@@ -90,8 +96,8 @@ export interface WorkspaceBackupEnvelope {
   exportedAt: string;
   conversations: Conversation[];
   preferences: WorkspaceBackupPreferences;
-  spaces?: unknown[];
-  memories?: unknown[];
+  spaces?: AuroraSpace[];
+  memories?: MemoryItem[];
 }
 
 export interface SidebarConversationGroup {
@@ -102,9 +108,15 @@ export interface SidebarConversationGroup {
 export interface ImportBackupResult {
   conversations: Conversation[];
   settings: ApiSettings;
+  spaces?: AuroraSpace[];
+  memories?: MemoryItem[];
   addedCount: number;
   updatedCount: number;
   unchangedCount: number;
+  spacesAddedCount: number;
+  spacesUpdatedCount: number;
+  memoriesAddedCount: number;
+  memoriesUpdatedCount: number;
   appliedPreferences: BackupPreferenceKey[];
   exportedAt: string | null;
 }
@@ -141,6 +153,7 @@ export const DEFAULT_SETTINGS: ApiSettings = {
   defaultReportTheme: 'aurora-cobalt',
   imageModel: 'gemini-3.1-flash-image-preview',
   defaultImageAspectRatio: 'auto',
+  memoryEnabled: true,
 };
 
 export function loadSettings(): ApiSettings {
@@ -161,6 +174,10 @@ export function loadSettings(): ApiSettings {
     )
       ? (parsed.defaultReportTheme as ReportTheme)
       : DEFAULT_SETTINGS.defaultReportTheme;
+    const memoryEnabled =
+      typeof parsed.memoryEnabled === 'boolean'
+        ? parsed.memoryEnabled
+        : DEFAULT_SETTINGS.memoryEnabled;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -168,6 +185,7 @@ export function loadSettings(): ApiSettings {
       defaultReportTheme,
       imageModel,
       defaultImageAspectRatio,
+      memoryEnabled,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };
@@ -507,6 +525,257 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+function normalizeSpace(raw: unknown): AuroraSpace | null {
+  if (!isPlainObject(raw)) return null;
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!id || !name) return null;
+  const createdAt =
+    typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)
+      ? raw.createdAt
+      : 0;
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+      ? raw.updatedAt
+      : createdAt;
+  const customInstructions =
+    typeof raw.customInstructions === 'string' ? raw.customInstructions : '';
+
+  return {
+    id,
+    name: name.slice(0, 80),
+    ...(typeof raw.description === 'string' && raw.description.trim()
+      ? { description: raw.description.trim().slice(0, 200) }
+      : {}),
+    ...(typeof raw.icon === 'string' && raw.icon.trim()
+      ? { icon: raw.icon.trim().slice(0, 32) }
+      : {}),
+    ...(typeof raw.color === 'string' && raw.color.trim()
+      ? { color: raw.color.trim().slice(0, 32) }
+      : {}),
+    customInstructions,
+    createdAt,
+    updatedAt,
+  };
+}
+
+export function normalizeMemoryTextKey(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function normalizeMemoryItem(raw: unknown): MemoryItem | null {
+  if (!isPlainObject(raw)) return null;
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const text = typeof raw.text === 'string' ? raw.text.trim().replace(/\s+/g, ' ') : '';
+  if (!id || !text) return null;
+  const createdAt =
+    typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)
+      ? raw.createdAt
+      : 0;
+  const updatedAt =
+    typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+      ? raw.updatedAt
+      : createdAt;
+  const source =
+    raw.source === 'manual' || raw.source === 'command' || raw.source === 'message'
+      ? raw.source
+      : undefined;
+
+  return {
+    id,
+    text: text.slice(0, 600),
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+    ...(source ? { source } : {}),
+    createdAt,
+    updatedAt,
+  };
+}
+
+export function loadSpaces(): AuroraSpace[] {
+  try {
+    const raw = localStorage.getItem(SPACES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(normalizeSpace)
+      .filter((s): s is AuroraSpace => s !== null);
+  } catch {
+    return [];
+  }
+}
+
+export function saveSpaces(spaces: AuroraSpace[]): void {
+  try {
+    localStorage.setItem(SPACES_KEY, JSON.stringify(spaces));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function loadActiveSpaceId(): string | null {
+  try {
+    const val = localStorage.getItem(ACTIVE_SPACE_KEY);
+    return val && val.trim() ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveSpaceId(spaceId: string | null): void {
+  try {
+    if (spaceId && spaceId.trim()) {
+      localStorage.setItem(ACTIVE_SPACE_KEY, spaceId.trim());
+    } else {
+      localStorage.removeItem(ACTIVE_SPACE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadMemories(): MemoryItem[] {
+  try {
+    const raw = localStorage.getItem(MEMORIES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map(normalizeMemoryItem)
+      .filter((m): m is MemoryItem => m !== null);
+  } catch {
+    return [];
+  }
+}
+
+export function saveMemories(memories: MemoryItem[]): void {
+  try {
+    localStorage.setItem(MEMORIES_KEY, JSON.stringify(memories));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearSpaceReferencesFromConversations(
+  conversations: Conversation[],
+  spaceId: string
+): Conversation[] {
+  return conversations.map((conv) => {
+    if (conv.spaceId !== spaceId) return conv;
+    const { spaceId: _removed, ...rest } = conv;
+    return rest;
+  });
+}
+
+function mergeSpacesList(
+  existing: AuroraSpace[],
+  incomingRaw: unknown[]
+): { spaces: AuroraSpace[]; added: number; updated: number } {
+  const byId = new Map<string, AuroraSpace>();
+  for (const s of existing) {
+    const norm = normalizeSpace(s);
+    if (norm) byId.set(norm.id, norm);
+  }
+
+  let added = 0;
+  let updated = 0;
+
+  for (const rawItem of incomingRaw) {
+    const incoming = normalizeSpace(rawItem);
+    if (!incoming) continue;
+    const current = byId.get(incoming.id);
+    if (!current) {
+      byId.set(incoming.id, incoming);
+      added += 1;
+    } else if ((incoming.updatedAt || 0) > (current.updatedAt || 0)) {
+      byId.set(incoming.id, incoming);
+      updated += 1;
+    }
+  }
+
+  const spaces = Array.from(byId.values()).sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+  return { spaces, added, updated };
+}
+
+function mergeMemoriesList(
+  existing: MemoryItem[],
+  incomingRaw: unknown[]
+): { memories: MemoryItem[]; added: number; updated: number } {
+  const byId = new Map<string, MemoryItem>();
+  const idByTextKey = new Map<string, string>();
+
+  const register = (item: MemoryItem) => {
+    byId.set(item.id, item);
+    idByTextKey.set(normalizeMemoryTextKey(item.text), item.id);
+  };
+
+  for (const m of existing) {
+    const norm = normalizeMemoryItem(m);
+    if (!norm) continue;
+    const textKey = normalizeMemoryTextKey(norm.text);
+    const dupId = idByTextKey.get(textKey);
+    if (dupId) {
+      const prev = byId.get(dupId)!;
+      if ((norm.updatedAt || 0) > (prev.updatedAt || 0)) {
+        byId.delete(dupId);
+        register(norm);
+      }
+    } else {
+      register(norm);
+    }
+  }
+
+  let added = 0;
+  let updated = 0;
+
+  for (const rawItem of incomingRaw) {
+    const incoming = normalizeMemoryItem(rawItem);
+    if (!incoming) continue;
+
+    const textKey = normalizeMemoryTextKey(incoming.text);
+    const existingById = byId.get(incoming.id);
+    const existingIdByText = idByTextKey.get(textKey);
+
+    if (existingById) {
+      if ((incoming.updatedAt || 0) > (existingById.updatedAt || 0)) {
+        // Remove stale text key if text changed
+        const oldKey = normalizeMemoryTextKey(existingById.text);
+        if (oldKey !== textKey && idByTextKey.get(oldKey) === existingById.id) {
+          idByTextKey.delete(oldKey);
+        }
+        // Remove another item sharing the new normalized text if older
+        if (existingIdByText && existingIdByText !== incoming.id) {
+          const dup = byId.get(existingIdByText);
+          if (dup && (incoming.updatedAt || 0) >= (dup.updatedAt || 0)) {
+            byId.delete(existingIdByText);
+          } else {
+            continue;
+          }
+        }
+        register(incoming);
+        updated += 1;
+      }
+    } else if (existingIdByText) {
+      const existingDup = byId.get(existingIdByText)!;
+      if ((incoming.updatedAt || 0) > (existingDup.updatedAt || 0)) {
+        byId.delete(existingIdByText);
+        register(incoming);
+        updated += 1;
+      }
+    } else {
+      register(incoming);
+      added += 1;
+    }
+  }
+
+  const memories = Array.from(byId.values()).sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)
+  );
+  return { memories, added, updated };
+}
+
 /**
  * Extracts ONLY allowlisted, validated non-secret preference keys for workspace backup.
  * Secret keys (geminiKey, tavilyKey, rememberKeys) can structurally never be included.
@@ -552,6 +821,11 @@ function pickValidatedBackupPreferences(
       case 'defaultImageAspectRatio':
         if (VALID_IMAGE_ASPECT_RATIOS.includes(val as ImageAspectRatio)) {
           result.defaultImageAspectRatio = val as ImageAspectRatio;
+        }
+        break;
+      case 'memoryEnabled':
+        if (typeof val === 'boolean') {
+          result.memoryEnabled = val;
         }
         break;
     }
@@ -613,12 +887,17 @@ function normalizeImportedConversation(raw: unknown): Conversation | null {
 }
 
 /**
- * Serializes conversations and allowlisted non-secret preferences into a versioned JSON backup.
+ * Serializes conversations, allowlisted non-secret preferences, and optional
+ * Spaces & Memories into a versioned JSON backup.
  * Explicitly omits geminiKey, tavilyKey, and rememberKeys.
  */
 export function exportWorkspaceBackup(
   conversations: Conversation[],
-  settings: ApiSettings
+  settings: ApiSettings,
+  extra?: {
+    spaces?: AuroraSpace[];
+    memories?: MemoryItem[];
+  }
 ): string {
   const envelope: WorkspaceBackupEnvelope = {
     version: BACKUP_VERSION,
@@ -627,20 +906,39 @@ export function exportWorkspaceBackup(
     preferences: pickValidatedBackupPreferences(
       settings as unknown as Record<string, unknown>
     ),
+    ...(extra?.spaces
+      ? {
+          spaces: extra.spaces
+            .map(normalizeSpace)
+            .filter((s): s is AuroraSpace => s !== null),
+        }
+      : {}),
+    ...(extra?.memories
+      ? {
+          memories: extra.memories
+            .map(normalizeMemoryItem)
+            .filter((m): m is MemoryItem => m !== null),
+        }
+      : {}),
   };
 
   return JSON.stringify(envelope, null, 2);
 }
 
 /**
- * Imports a versioned workspace backup JSON string, merging conversations by ID
- * (keeping the newer updatedAt copy on collision) and applying only allowlisted
- * non-secret preferences while leaving saved API keys completely untouched.
+ * Imports a versioned workspace backup JSON string, merging conversations (and
+ * optional Spaces & Memories) by ID (keeping the newer updatedAt copy on collision;
+ * deduplicating normalized memory text) and applying only allowlisted non-secret
+ * preferences while leaving saved API keys completely untouched.
  */
 export function importWorkspaceBackup(
   rawJson: string,
   existingConversations: Conversation[],
-  existingSettings: ApiSettings
+  existingSettings: ApiSettings,
+  extra?: {
+    spaces?: AuroraSpace[];
+    memories?: MemoryItem[];
+  }
 ): ImportBackupResult {
   let parsed: unknown;
   try {
@@ -710,12 +1008,38 @@ export function importWorkspaceBackup(
     model: existingSettings.model,
   };
 
+  let mergedSpaces: AuroraSpace[] | undefined;
+  let spacesAddedCount = 0;
+  let spacesUpdatedCount = 0;
+  if (Array.isArray(parsed.spaces)) {
+    const res = mergeSpacesList(extra?.spaces ?? [], parsed.spaces);
+    mergedSpaces = res.spaces;
+    spacesAddedCount = res.added;
+    spacesUpdatedCount = res.updated;
+  }
+
+  let mergedMemories: MemoryItem[] | undefined;
+  let memoriesAddedCount = 0;
+  let memoriesUpdatedCount = 0;
+  if (Array.isArray(parsed.memories)) {
+    const res = mergeMemoriesList(extra?.memories ?? [], parsed.memories);
+    mergedMemories = res.memories;
+    memoriesAddedCount = res.added;
+    memoriesUpdatedCount = res.updated;
+  }
+
   return {
     conversations: merged,
     settings: nextSettings,
+    ...(mergedSpaces !== undefined ? { spaces: mergedSpaces } : {}),
+    ...(mergedMemories !== undefined ? { memories: mergedMemories } : {}),
     addedCount,
     updatedCount,
     unchangedCount,
+    spacesAddedCount,
+    spacesUpdatedCount,
+    memoriesAddedCount,
+    memoriesUpdatedCount,
     appliedPreferences,
     exportedAt: typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
   };

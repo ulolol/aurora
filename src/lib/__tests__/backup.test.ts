@@ -166,6 +166,7 @@ describe('sidebar grouping, markdown export, and secret-free backup', () => {
       defaultReportTheme: 'editorial-ivory',
       imageModel: 'gemini-3-pro-image-preview',
       defaultImageAspectRatio: '16:9',
+      memoryEnabled: true,
     };
 
     const conversations: Conversation[] = [
@@ -239,6 +240,7 @@ describe('sidebar grouping, markdown export, and secret-free backup', () => {
       defaultReportTheme: 'editorial-ivory',
       imageModel: 'gemini-3-pro-image-preview',
       defaultImageAspectRatio: '16:9',
+      memoryEnabled: true,
     });
 
     const targetSettings: ApiSettings = {
@@ -266,7 +268,8 @@ describe('sidebar grouping, markdown export, and secret-free backup', () => {
     expect(result.settings.rememberKeys).toBe(false);
     expect(result.settings.defaultReportTheme).toBe('editorial-ivory');
     expect(result.settings.thinkingLevel).toBe('xhigh');
-    expect(result.appliedPreferences).toHaveLength(7);
+    expect(result.settings.memoryEnabled).toBe(true);
+    expect(result.appliedPreferences).toHaveLength(8);
   });
 
   it('merges conversations by ID keeping the newer updatedAt copy and ignoring injected secrets', () => {

@@ -1,6 +1,7 @@
 import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookmarkPlus,
   Brain,
   Check,
   ChevronDown,
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { ChatMessage, ReportFormat, ReportTheme, ResearchReportData } from '../types/aurora';
 import { formatBytes } from '../lib/storage';
+import { summarizeMemorySnippet } from '../lib/spaces';
 import { downloadTextFile, safeHttpUrl, slugifyFilename } from '../lib/generators/shared';
 import { buildSlideDeckHtml } from '../lib/generators/slideDeckGenerator';
 import { buildInteractiveReportHtml } from '../lib/generators/interactiveReportGenerator';
@@ -48,6 +50,7 @@ interface MessageItemProps {
   onOpenArtifact: (report: ResearchReportData, format: ReportFormat) => void;
   onRegenerate?: () => void;
   onEditUserMessage?: (nextContent: string) => void;
+  onRemember?: (text: string) => void;
   onRegenerateImage?: (imageKey: string) => void;
   onOpenLightbox?: (item: LightboxItem) => void;
   onOpenCodePreview?: (item: CodePreviewItem) => void;
@@ -61,6 +64,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onOpenArtifact,
   onRegenerate,
   onEditUserMessage,
+  onRemember,
   onRegenerateImage,
   onOpenLightbox,
   onOpenCodePreview,
@@ -68,6 +72,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
 }) => {
   const [thoughtsOpen, setThoughtsOpen] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [remembered, setRemembered] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [liveElapsedSec, setLiveElapsedSec] = useState(1);
   const [waitingWord, setWaitingWord] = useState<string>(() => pickRandomWaitingWord());
@@ -75,6 +80,31 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   const [isEditing, setIsEditing] = useState(false);
   const [draftText, setDraftText] = useState(message.content);
   const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+
+  const handleRememberClick = () => {
+    if (!onRemember) return;
+    let selected = '';
+    if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+      const sel = window.getSelection();
+      if (
+        sel &&
+        !sel.isCollapsed &&
+        rowRef.current &&
+        sel.anchorNode &&
+        rowRef.current.contains(sel.anchorNode)
+      ) {
+        selected = sel.toString().trim();
+      }
+    }
+    const candidate = summarizeMemorySnippet(
+      selected || message.content || message.reportData?.title || ''
+    );
+    if (!candidate) return;
+    onRemember(candidate);
+    setRemembered(true);
+    window.setTimeout(() => setRemembered(false), 1800);
+  };
 
   const progress = message.researchProgress;
   const showProgressCard =
@@ -267,7 +297,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     };
 
     return (
-      <div className={`message-row user${isEditing ? ' editing' : ''}`}>
+      <div ref={rowRef} className={`message-row user${isEditing ? ' editing' : ''}`}>
         <div className={`user-bubble-wrap${isEditing ? ' is-editing' : ''}`}>
           {imageAttachments.length > 0 && (
             <div className="user-image-thumbs">
@@ -377,6 +407,18 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     <span>Edit</span>
                   </button>
                 )}
+                {onRemember && message.content.trim().length > 0 && (
+                  <button
+                    type="button"
+                    className="msg-action-btn user-action-btn"
+                    onClick={handleRememberClick}
+                    aria-label="Remember message"
+                    title="Save snippet or selection to Memory"
+                  >
+                    {remembered ? <Check size={12} /> : <BookmarkPlus size={12} />}
+                    <span>{remembered ? 'Saved' : 'Remember'}</span>
+                  </button>
+                )}
               </div>
             )}
             {message.mode === 'deep-research' && (
@@ -439,7 +481,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
       : `${progress?.discoveredSources.length ?? 0} sources`;
 
   return (
-    <div className="message-row assistant">
+    <div ref={rowRef} className="message-row assistant">
       <AuroraOrb size="sm" state={orbState} />
 
       <div className="assistant-body-wrap">
@@ -796,6 +838,17 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               {copied ? <Check size={12} /> : <Copy size={12} />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
+            {onRemember && (message.content.trim().length > 0 || message.reportData?.title) && (
+              <button
+                type="button"
+                className="msg-action-btn"
+                onClick={handleRememberClick}
+                title="Save selection or concise snippet to Memory"
+              >
+                {remembered ? <Check size={12} /> : <BookmarkPlus size={12} />}
+                <span>{remembered ? 'Saved' : 'Remember'}</span>
+              </button>
+            )}
             {onRegenerate && (
               <button type="button" className="msg-action-btn" onClick={onRegenerate}>
                 <RefreshCw size={12} />

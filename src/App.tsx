@@ -3,6 +3,7 @@ import { ArrowDown, UploadCloud } from 'lucide-react';
 import {
   ApiSettings,
   Attachment,
+  AuroraSpace,
   ChatMessage,
   ChatMode,
   Conversation,
@@ -10,6 +11,7 @@ import {
   GeneratedImageAsset,
   ImageAspectRatio,
   ImageModelId,
+  MemoryItem,
   ReportFormat,
   ReportFormatChoice,
   ResearchReportData,
@@ -18,13 +20,22 @@ import {
 import {
   ImportBackupResult,
   applyDocumentTheme,
+  clearSpaceReferencesFromConversations,
   formatBytes,
   formatConversationMarkdown,
+  loadActiveSpaceId,
   loadConversations,
+  loadMemories,
   loadSettings,
+  loadSpaces,
+  normalizeMemoryTextKey,
+  saveActiveSpaceId,
   saveConversations,
+  saveMemories,
   saveSettings,
+  saveSpaces,
 } from './lib/storage';
+import { parseRememberCommand } from './lib/spaces';
 import { downloadTextFile, slugifyFilename } from './lib/generators/shared';
 import {
   MAX_ATTACHMENT_BYTES,
@@ -36,9 +47,11 @@ import { runDeepResearch } from './lib/deepResearch';
 import { generateGeminiImage, ReferenceImageInput } from './lib/imageGen';
 import { extractImageDirectives } from './lib/replySegments';
 import {
+  deleteAllSpaceFiles,
   deleteConversationImages,
   deleteGeneratedImage,
   getGeneratedImageBase64,
+  getSpaceFiles,
   saveGeneratedImage,
 } from './lib/mediaStore';
 import {
@@ -53,6 +66,7 @@ import { WelcomeHero } from './components/WelcomeHero';
 import { MessageItem } from './components/MessageItem';
 import { Composer } from './components/Composer';
 import { SettingsModal } from './components/SettingsModal';
+import { SpacesModal } from './components/SpacesModal';
 import { ArtifactStudioModal } from './components/ArtifactStudioModal';
 import { LightboxItem, VisualLightboxModal } from './components/VisualLightboxModal';
 import { CodePreviewItem, CodePreviewModal } from './components/CodePreviewModal';
@@ -66,6 +80,13 @@ export function App() {
   });
   const [settings, setSettings] = useState<ApiSettings>(() => loadSettings());
   const [conversations, setConversations] = useState<Conversation[]>(() => loadConversations());
+  const [spaces, setSpaces] = useState<AuroraSpace[]>(() => loadSpaces());
+  const [memories, setMemories] = useState<MemoryItem[]>(() => loadMemories());
+  const [activeSpaceId, setActiveSpaceId] = useState<string | null>(() => {
+    const savedSpaces = loadSpaces();
+    const savedId = loadActiveSpaceId();
+    return savedId && savedSpaces.some((s) => s.id === savedId) ? savedId : null;
+  });
   const [activeId, setActiveId] = useState<string | null>(() => {
     const saved = loadConversations();
     return saved[0]?.id ?? null;
@@ -74,6 +95,7 @@ export function App() {
     typeof window !== 'undefined' ? window.innerWidth > 960 : false
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [spacesOpen, setSpacesOpen] = useState(false);
 
   const [mode, setMode] = useState<ChatMode>('chat');
   const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(settings.thinkingLevel);
@@ -95,6 +117,7 @@ export function App() {
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [fileNotice, setFileNotice] = useState<string | null>(null);
+  const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
@@ -118,6 +141,12 @@ export function App() {
     () => conversations.find((c) => c.id === activeId) ?? null,
     [conversations, activeId]
   );
+
+  const effectiveSpace = useMemo(() => {
+    const targetSpaceId = activeConversation?.spaceId || activeSpaceId;
+    if (!targetSpaceId) return null;
+    return spaces.find((s) => s.id === targetSpaceId) ?? null;
+  }, [activeConversation?.spaceId, activeSpaceId, spaces]);
 
   const findLatestReadyImage = (
     messages: ChatMessage[]
@@ -153,6 +182,18 @@ export function App() {
   useEffect(() => {
     saveConversations(conversations);
   }, [conversations]);
+
+  useEffect(() => {
+    saveSpaces(spaces);
+  }, [spaces]);
+
+  useEffect(() => {
+    saveMemories(memories);
+  }, [memories]);
+
+  useEffect(() => {
+    saveActiveSpaceId(activeSpaceId);
+  }, [activeSpaceId]);
 
   useEffect(() => {
     if (isBusy) {
@@ -308,7 +349,105 @@ export function App() {
 
   const handleImportBackup = (result: ImportBackupResult) => {
     setConversations(result.conversations);
+    if (result.spaces) {
+      setSpaces(result.spaces);
+      if (activeSpaceId && !result.spaces.some((s) => s.id === activeSpaceId)) {
+        setActiveSpaceId(null);
+      }
+    }
+    if (result.memories) {
+      setMemories(result.memories);
+    }
     handleSaveSettings(result.settings);
+  };
+
+  const handleSelectActiveSpace = (spaceId: string | null) => {
+    const validId = spaceId && spaces.some((s) => s.id === spaceId) ? spaceId : null;
+    setActiveSpaceId(validId);
+    // Keep current open conversation in sync only if it exists and is empty or user switches via header/sidebar
+    if (activeConversation) {
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== activeConversation.id) return c;
+          if (validId) return { ...c, spaceId: validId };
+          const { spaceId: _removed, ...rest } = c;
+          return rest;
+        })
+      );
+    }
+  };
+
+  const handleSaveSpace = (space: AuroraSpace) => {
+    setSpaces((prev) => {
+      const idx = prev.findIndex((s) => s.id === space.id);
+      if (idx === -1) return [space, ...prev];
+      const next = [...prev];
+      next[idx] = space;
+      return next;
+    });
+  };
+
+  const handleDeleteSpace = (spaceId: string) => {
+    void deleteAllSpaceFiles(spaceId);
+    setSpaces((prev) => prev.filter((s) => s.id !== spaceId));
+    setConversations((prev) => clearSpaceReferencesFromConversations(prev, spaceId));
+    if (activeSpaceId === spaceId) {
+      setActiveSpaceId(null);
+    }
+  };
+
+  const handleAddMemory = (
+    rawText: string,
+    source: MemoryItem['source'] = 'manual'
+  ): { added: boolean; duplicate?: boolean } => {
+    const clean = rawText.trim().replace(/\s+/g, ' ').slice(0, 600);
+    if (!clean) return { added: false };
+    const key = normalizeMemoryTextKey(clean);
+    const now = Date.now();
+    let isDuplicate = false;
+
+    setMemories((prev) => {
+      const existing = prev.find((m) => normalizeMemoryTextKey(m.text) === key);
+      if (existing) {
+        isDuplicate = true;
+        return prev.map((m) =>
+          m.id === existing.id
+            ? { ...m, enabled: true, updatedAt: now, source: source ?? m.source }
+            : m
+        );
+      }
+      const nextItem: MemoryItem = {
+        id: `mem-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        text: clean,
+        enabled: true,
+        source,
+        createdAt: now,
+        updatedAt: now,
+      };
+      return [nextItem, ...prev];
+    });
+
+    return { added: !isDuplicate, duplicate: isDuplicate };
+  };
+
+  const handleUpdateMemory = (id: string, nextText: string) => {
+    const clean = nextText.trim().replace(/\s+/g, ' ').slice(0, 600);
+    if (!clean) return;
+    setMemories((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, text: clean, updatedAt: Date.now() } : m))
+    );
+  };
+
+  const handleToggleMemory = (id: string) => {
+    setMemories((prev) =>
+      prev.map((m) =>
+        m.id === id ? { ...m, enabled: !m.enabled, updatedAt: Date.now() } : m
+      )
+    );
+  };
+
+  const handleDeleteMemory = (id: string) => {
+    setMemories((prev) => prev.filter((m) => m.id !== id));
   };
 
   const updateAssistantMessage = (
@@ -658,6 +797,13 @@ export function App() {
       isStreaming: true,
     };
 
+    const targetConvSpaceId = targetConvId
+      ? conversations.find((c) => c.id === targetConvId)?.spaceId
+      : activeSpaceId || undefined;
+    const resolvedSpace = targetConvSpaceId
+      ? spaces.find((s) => s.id === targetConvSpaceId) ?? null
+      : null;
+
     if (!targetConvId) {
       const title =
         promptText.trim().slice(0, 52) ||
@@ -669,6 +815,7 @@ export function App() {
         updatedAt: now,
         mode,
         messages: [userMsg, botMsg],
+        ...(resolvedSpace ? { spaceId: resolvedSpace.id } : {}),
       };
       setConversations((prev) => [newConv, ...prev]);
       setActiveId(convId);
@@ -829,6 +976,12 @@ export function App() {
           promptAttachments
         );
 
+        const activeSpaceFiles = resolvedSpace
+          ? await getSpaceFiles(resolvedSpace.id)
+          : [];
+        const activeMemories =
+          settings.memoryEnabled !== false ? memories : undefined;
+
         const result = await streamGeminiChat({
           apiKey: settings.geminiKey,
           tavilyKey: settings.tavilyKey,
@@ -838,6 +991,9 @@ export function App() {
           thinkingLevel,
           mode,
           contents,
+          customSystemPrompt: resolvedSpace?.customInstructions,
+          memories: activeMemories,
+          spaceFiles: activeSpaceFiles,
           signal: controller.signal,
           onTextChunk: (delta) => {
             updateAssistantMessage(convId, botMsgId, (m) => ({
@@ -936,6 +1092,31 @@ export function App() {
     const trimmed = inputText.trim();
     if (!trimmed && attachments.length === 0) return;
     if (isBusy) return;
+
+    // Intercept local `/remember <fact>` command without burning an API call
+    if (attachments.length === 0) {
+      const rememberCmd = parseRememberCommand(trimmed);
+      if (rememberCmd.isCommand) {
+        if (rememberCmd.error) {
+          setInfoNotice(rememberCmd.error);
+          return;
+        }
+        const res = handleAddMemory(rememberCmd.fact, 'command');
+        setInputText('');
+        const shortFact =
+          rememberCmd.fact.length > 90
+            ? `${rememberCmd.fact.slice(0, 89)}…`
+            : rememberCmd.fact;
+        setInfoNotice(
+          res.duplicate
+            ? `Already in Memory (re-enabled): "${shortFact}"`
+            : `Saved to Memory: "${shortFact}"`
+        );
+        return;
+      }
+    }
+
+    setInfoNotice(null);
 
     if (!hasGeminiAccess) {
       setSettingsOpen(true);
@@ -1037,6 +1218,10 @@ export function App() {
         onSelect={(id) => {
           if (isBusy) return;
           setActiveId(id);
+          const picked = conversations.find((c) => c.id === id);
+          if (picked?.spaceId && spaces.some((s) => s.id === picked.spaceId)) {
+            setActiveSpaceId(picked.spaceId);
+          }
           if (window.innerWidth <= 820) setSidebarOpen(false);
         }}
         onNewChat={handleNewChat}
@@ -1044,6 +1229,10 @@ export function App() {
         onTogglePin={handleTogglePinConversation}
         onRename={handleRenameConversation}
         onExportMarkdown={handleExportConversationMarkdown}
+        spaces={spaces}
+        activeSpaceId={effectiveSpace?.id ?? null}
+        onSelectActiveSpace={handleSelectActiveSpace}
+        onOpenSpaces={() => setSpacesOpen(true)}
         settings={settings}
         serverKeys={authState.serverKeys}
       />
@@ -1078,6 +1267,8 @@ export function App() {
             setMode((prev) => (prev === 'deep-research' ? 'chat' : 'deep-research'))
           }
           onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSpaces={() => setSpacesOpen(true)}
+          activeSpace={effectiveSpace}
           onLock={!authState.devBypass ? handleLock : undefined}
           serverKeys={authState.serverKeys}
           settings={settings}
@@ -1118,6 +1309,16 @@ export function App() {
                         ? (nextContent) => handleEditUserMessage(idx, nextContent)
                         : undefined
                     }
+                    onRemember={(snippet) => {
+                      const res = handleAddMemory(snippet, 'message');
+                      const preview =
+                        snippet.length > 80 ? `${snippet.slice(0, 79)}…` : snippet;
+                      setInfoNotice(
+                        res.duplicate
+                          ? `Already in Memory: "${preview}"`
+                          : `Saved to Memory: "${preview}"`
+                      );
+                    }}
                     onRegenerateImage={
                       msg.role === 'assistant' && !isBusy
                         ? (imageKey) =>
@@ -1179,6 +1380,8 @@ export function App() {
           }
           fileNotice={fileNotice}
           onDismissFileNotice={() => setFileNotice(null)}
+          infoNotice={infoNotice}
+          onDismissInfoNotice={() => setInfoNotice(null)}
           isBusy={isBusy}
           onSend={handleSend}
           onStop={handleStop}
@@ -1192,10 +1395,27 @@ export function App() {
         open={settingsOpen}
         settings={settings}
         conversations={conversations}
+        spaces={spaces}
+        memories={memories}
         serverKeys={authState.serverKeys}
         onSave={handleSaveSettings}
         onImportBackup={handleImportBackup}
+        onAddMemory={handleAddMemory}
+        onUpdateMemory={handleUpdateMemory}
+        onToggleMemory={handleToggleMemory}
+        onDeleteMemory={handleDeleteMemory}
         onClose={() => setSettingsOpen(false)}
+      />
+
+      <SpacesModal
+        key={spacesOpen ? 'open' : 'closed'}
+        open={spacesOpen}
+        spaces={spaces}
+        activeSpaceId={activeSpaceId}
+        onSelectActive={handleSelectActiveSpace}
+        onSaveSpace={handleSaveSpace}
+        onDeleteSpace={handleDeleteSpace}
+        onClose={() => setSpacesOpen(false)}
       />
 
       <ArtifactStudioModal

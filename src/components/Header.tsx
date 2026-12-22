@@ -1,7 +1,9 @@
 import React from 'react';
 import { Lock, Menu, Plus, Settings, Sparkles } from 'lucide-react';
-import { ApiSettings, ChatMode } from '../types/aurora';
+import { ApiSettings, AuroraSpace, ChatMode } from '../types/aurora';
 import { ServerKeyFlags } from '../lib/auth';
+import { resolveSpaceColorKey } from '../lib/spaces';
+import { SpaceGlyph } from './SpacesModal';
 
 interface HeaderProps {
   sidebarOpen: boolean;
@@ -10,6 +12,8 @@ interface HeaderProps {
   mode: ChatMode;
   onToggleDeepResearch: () => void;
   onOpenSettings: () => void;
+  onOpenSpaces: () => void;
+  activeSpace: AuroraSpace | null;
   onLock?: () => void;
   serverKeys?: ServerKeyFlags;
   settings: ApiSettings;
@@ -22,6 +26,8 @@ export const Header: React.FC<HeaderProps> = ({
   mode,
   onToggleDeepResearch,
   onOpenSettings,
+  onOpenSpaces,
+  activeSpace,
   onLock,
   serverKeys,
   settings,
@@ -49,6 +55,19 @@ export const Header: React.FC<HeaderProps> = ({
         <span className="header-model-chip" style={{ textTransform: 'capitalize' }}>
           {settings.thinkingLevel}
         </span>
+        {activeSpace && (
+          <button
+            type="button"
+            className={`header-space-chip space-color--${resolveSpaceColorKey(
+              activeSpace.color
+            )}`}
+            onClick={onOpenSpaces}
+            title={`Active Space: ${activeSpace.name} (click to manage)`}
+          >
+            <SpaceGlyph icon={activeSpace.icon} size={11} />
+            <span className="header-space-chip-name">{activeSpace.name}</span>
+          </button>
+        )}
         <button
           type="button"
           className="header-new-btn"

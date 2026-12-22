@@ -38,6 +38,38 @@ export interface ApiSettings {
   defaultReportTheme: ReportTheme;
   imageModel: ImageModelId;
   defaultImageAspectRatio: ImageAspectRatio;
+  memoryEnabled?: boolean;
+}
+
+export interface SpaceFileMeta {
+  id: string;
+  spaceId: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  hasTextContent?: boolean;
+  textCharCount?: number;
+  createdAt: number;
+}
+
+export interface AuroraSpace {
+  id: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  customInstructions: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MemoryItem {
+  id: string;
+  text: string;
+  enabled: boolean;
+  source?: 'manual' | 'command' | 'message';
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface Attachment {

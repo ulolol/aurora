@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUp,
+  Bookmark,
   GraduationCap,
   Image as ImageIcon,
   MessageSquare,
@@ -25,6 +26,7 @@ import {
 } from '../types/aurora';
 import { IMAGE_MODEL_OPTIONS } from '../lib/imageGen';
 import { extractClipboardFiles, readFilesAsAttachments } from '../lib/files';
+import { parseRememberCommand } from '../lib/spaces';
 import { formatBytes } from '../lib/storage';
 import { AuroraOrb } from './AuroraOrb';
 
@@ -64,6 +66,8 @@ interface ComposerProps {
   onRemoveAttachment: (id: string) => void;
   fileNotice?: string | null;
   onDismissFileNotice?: () => void;
+  infoNotice?: string | null;
+  onDismissInfoNotice?: () => void;
   isBusy: boolean;
   onSend: () => void;
   onStop: () => void;
@@ -96,6 +100,8 @@ export const Composer: React.FC<ComposerProps> = ({
   onRemoveAttachment,
   fileNotice,
   onDismissFileNotice,
+  infoNotice,
+  onDismissInfoNotice,
   isBusy,
   onSend,
   onStop,
@@ -195,6 +201,7 @@ export const Composer: React.FC<ComposerProps> = ({
   };
 
   const canSend = (value.trim().length > 0 || attachments.length > 0) && !isBusy;
+  const isRememberDraft = parseRememberCommand(value).isCommand;
 
   return (
     <div className="composer-outer">
@@ -219,6 +226,32 @@ export const Composer: React.FC<ComposerProps> = ({
             >
               <X size={13} />
             </button>
+          </div>
+        )}
+
+        {infoNotice && !activeNotice && (
+          <div className="composer-notice composer-notice--info" role="status">
+            <Bookmark size={13} className="composer-notice-icon" />
+            <span className="composer-notice-text">{infoNotice}</span>
+            {onDismissInfoNotice && (
+              <button
+                type="button"
+                className="composer-notice-close"
+                onClick={onDismissInfoNotice}
+                aria-label="Dismiss notice"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        )}
+
+        {isRememberDraft && (
+          <div className="composer-command-hint">
+            <Bookmark size={12} />
+            <span>
+              <strong>/remember</strong> — saves directly to local Memory (no API call)
+            </span>
           </div>
         )}
 

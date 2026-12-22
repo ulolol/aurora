@@ -1,9 +1,13 @@
 import React, { useRef, useState } from 'react';
 import {
   Archive,
+  Bookmark,
+  Check,
   Download,
   KeyRound,
   Lock,
+  Pencil,
+  Plus,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -12,11 +16,13 @@ import {
 } from 'lucide-react';
 import {
   ApiSettings,
+  AuroraSpace,
   Conversation,
   DeepResearchAgentId,
   DeepResearchEngine,
   ImageAspectRatio,
   ImageModelId,
+  MemoryItem,
   ReportFormatChoice,
   ReportTheme,
   ThinkingLevel,
@@ -39,9 +45,15 @@ interface SettingsModalProps {
   open: boolean;
   settings: ApiSettings;
   conversations: Conversation[];
+  spaces: AuroraSpace[];
+  memories: MemoryItem[];
   serverKeys?: ServerKeyFlags;
   onSave: (next: ApiSettings) => void;
   onImportBackup: (result: ImportBackupResult) => void;
+  onAddMemory: (text: string, source: MemoryItem['source']) => { added: boolean; duplicate?: boolean };
+  onUpdateMemory: (id: string, nextText: string) => void;
+  onToggleMemory: (id: string) => void;
+  onDeleteMemory: (id: string) => void;
   onClose: () => void;
 }
 
@@ -49,9 +61,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   settings,
   conversations,
+  spaces,
+  memories,
   serverKeys,
   onSave,
   onImportBackup,
+  onAddMemory,
+  onUpdateMemory,
+  onToggleMemory,
+  onDeleteMemory,
   onClose,
 }) => {
   const hasExistingGemini = Boolean(settings.geminiKey.trim());
@@ -77,7 +95,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [defaultImageAspectRatio, setDefaultImageAspectRatio] = useState<ImageAspectRatio>(
     settings.defaultImageAspectRatio || DEFAULT_SETTINGS.defaultImageAspectRatio
   );
+  const [memoryEnabled, setMemoryEnabled] = useState<boolean>(
+    settings.memoryEnabled !== false
+  );
   const [rememberKeys, setRememberKeys] = useState(settings.rememberKeys);
+
+  const [newMemoryText, setNewMemoryText] = useState('');
+  const [memoryNotice, setMemoryNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [editingMemoryId, setEditingMemoryId] = useState<string | null>(null);
+  const [editingMemoryText, setEditingMemoryText] = useState('');
 
   // Write-only state for Gemini key
   const [geminiMode, setGeminiMode] = useState<KeyEditMode>(
@@ -102,7 +128,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const handleExportBackup = () => {
     try {
-      const json = exportWorkspaceBackup(conversations, settings);
+      const json = exportWorkspaceBackup(conversations, settings, {
+        spaces,
+        memories,
+      });
       const dateStamp = new Date().toISOString().slice(0, 10);
       downloadTextFile(
         `aurora-backup-${dateStamp}.json`,
@@ -113,7 +142,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         type: 'ok',
         text: `Exported ${conversations.length} conversation${
           conversations.length === 1 ? '' : 's'
-        } and preferences (API keys excluded).`,
+        }, ${spaces.length} Space${spaces.length === 1 ? '' : 's'}, ${
+          memories.length
+        } memor${memories.length === 1 ? 'y' : 'ies'} & preferences (API keys excluded).`,
       });
     } catch (err) {
       setBackupNotice({
@@ -132,7 +163,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         const result = importWorkspaceBackup(
           String(reader.result || ''),
           conversations,
-          settings
+          settings,
+          { spaces, memories }
         );
         // Sync local modal preference fields so Save Settings won't overwrite imported prefs
         setThinkingLevel(result.settings.thinkingLevel);
@@ -142,6 +174,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setDefaultReportTheme(result.settings.defaultReportTheme);
         setImageModel(result.settings.imageModel);
         setDefaultImageAspectRatio(result.settings.defaultImageAspectRatio);
+        setMemoryEnabled(result.settings.memoryEnabled !== false);
 
         onImportBackup(result);
         const prefsSuffix =
@@ -150,9 +183,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 result.appliedPreferences.length === 1 ? '' : 's'
               } applied`
             : '';
+        const spacesSuffix =
+          result.spacesAddedCount + result.spacesUpdatedCount > 0
+            ? `, ${result.spacesAddedCount} Space${
+                result.spacesAddedCount === 1 ? '' : 's'
+              } added/${result.spacesUpdatedCount} updated`
+            : '';
+        const memSuffix =
+          result.memoriesAddedCount + result.memoriesUpdatedCount > 0
+            ? `, ${result.memoriesAddedCount} memor${
+                result.memoriesAddedCount === 1 ? 'y' : 'ies'
+              } added/${result.memoriesUpdatedCount} updated`
+            : '';
         setBackupNotice({
           type: 'ok',
-          text: `Backup merged: ${result.addedCount} added, ${result.updatedCount} updated, ${result.unchangedCount} kept${prefsSuffix}. Saved API keys untouched.`,
+          text: `Backup merged: ${result.addedCount} added, ${result.updatedCount} updated, ${result.unchangedCount} kept${spacesSuffix}${memSuffix}${prefsSuffix}. Saved API keys untouched.`,
         });
       } catch (err) {
         setBackupNotice({
@@ -221,11 +266,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       defaultReportTheme,
       imageModel,
       defaultImageAspectRatio,
+      memoryEnabled,
     });
     setJsonNotice({
       type: 'ok',
       text: 'Removed all saved browser API keys immediately.',
     });
+  };
+
+  const handleAddMemorySubmit = () => {
+    const trimmed = newMemoryText.trim();
+    if (!trimmed) return;
+    const res = onAddMemory(trimmed, 'manual');
+    setNewMemoryText('');
+    if (res.duplicate) {
+      setMemoryNotice({ type: 'ok', text: 'That memory is already saved (refreshed).' });
+    } else if (res.added) {
+      setMemoryNotice({ type: 'ok', text: 'Saved to local Memory.' });
+    }
+  };
+
+  const handleSaveMemoryEdit = (id: string) => {
+    const trimmed = editingMemoryText.trim();
+    if (!trimmed) return;
+    onUpdateMemory(id, trimmed);
+    setEditingMemoryId(null);
+    setEditingMemoryText('');
   };
 
   const handleSave = () => {
@@ -251,6 +317,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       defaultReportTheme,
       imageModel,
       defaultImageAspectRatio,
+      memoryEnabled,
       rememberKeys,
     });
     onClose();
@@ -625,6 +692,164 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <option value="3:4">3:4 (Vertical)</option>
             </select>
           </div>
+        </div>
+
+        <div className="memory-card">
+          <div className="memory-card-head">
+            <div className="backup-card-info">
+              <div className="backup-card-title">
+                <Bookmark size={14} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
+                <span>Client-Side Memory</span>
+                <span className="memory-count-badge">{memories.length}</span>
+              </div>
+              <div className="settings-sub-hint">
+                Saved locally in your browser. Tip: use <code>/remember &lt;fact&gt;</code> in chat without burning an API call.
+              </div>
+            </div>
+            <label className="memory-toggle-label">
+              <input
+                type="checkbox"
+                checked={memoryEnabled}
+                onChange={(e) => setMemoryEnabled(e.target.checked)}
+              />
+              <span>{memoryEnabled ? 'Enabled' : 'Paused'}</span>
+            </label>
+          </div>
+
+          <div className="memory-add-row">
+            <input
+              type="text"
+              className="field-input"
+              maxLength={600}
+              placeholder="Add a fact, preference, or constraint to remember..."
+              value={newMemoryText}
+              onChange={(e) => setNewMemoryText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddMemorySubmit();
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="btn-ghost settings-mini-btn"
+              onClick={handleAddMemorySubmit}
+              disabled={!newMemoryText.trim()}
+            >
+              <Plus size={13} />
+              <span>Add</span>
+            </button>
+          </div>
+
+          {memoryNotice && (
+            <div
+              className={`settings-notice ${
+                memoryNotice.type === 'ok' ? 'settings-notice--ok' : 'settings-notice--err'
+              }`}
+            >
+              {memoryNotice.text}
+            </div>
+          )}
+
+          {memories.length === 0 ? (
+            <div className="memory-empty">
+              No memories saved yet. Add one above, click Remember on any message, or type <code>/remember</code>.
+            </div>
+          ) : (
+            <div className="memory-list">
+              {memories.map((mem) => {
+                const isEditing = editingMemoryId === mem.id;
+                return (
+                  <div
+                    key={mem.id}
+                    className={`memory-item-row ${mem.enabled ? '' : 'is-disabled'}`}
+                  >
+                    <input
+                      type="checkbox"
+                      className="memory-item-check"
+                      checked={mem.enabled}
+                      onChange={() => onToggleMemory(mem.id)}
+                      aria-label={`Toggle memory: ${mem.text}`}
+                    />
+                    {isEditing ? (
+                      <div className="memory-edit-wrap">
+                        <input
+                          type="text"
+                          className="field-input memory-edit-input"
+                          maxLength={600}
+                          value={editingMemoryText}
+                          onChange={(e) => setEditingMemoryText(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleSaveMemoryEdit(mem.id);
+                            } else if (e.key === 'Escape') {
+                              setEditingMemoryId(null);
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="sidebar-item-action"
+                          onClick={() => handleSaveMemoryEdit(mem.id)}
+                          aria-label="Save memory"
+                        >
+                          <Check size={12} />
+                        </button>
+                        <button
+                          type="button"
+                          className="sidebar-item-action"
+                          onClick={() => setEditingMemoryId(null)}
+                          aria-label="Cancel memory edit"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="memory-item-body">
+                          <span className="memory-item-text">{mem.text}</span>
+                          {mem.source && (
+                            <span className="memory-item-source">
+                              {mem.source === 'command'
+                                ? '/remember'
+                                : mem.source === 'message'
+                                  ? 'Message'
+                                  : 'Manual'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="memory-item-actions">
+                          <button
+                            type="button"
+                            className="sidebar-item-action"
+                            aria-label="Edit memory"
+                            title="Edit"
+                            onClick={() => {
+                              setEditingMemoryId(mem.id);
+                              setEditingMemoryText(mem.text);
+                            }}
+                          >
+                            <Pencil size={12} />
+                          </button>
+                          <button
+                            type="button"
+                            className="sidebar-item-action sidebar-item-action--delete"
+                            aria-label="Delete memory"
+                            title="Delete"
+                            onClick={() => onDeleteMemory(mem.id)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="backup-card">

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileBarChart2,
+  Layers,
   MessageSquare,
   Pencil,
   Pin,
@@ -11,9 +12,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { ApiSettings, Conversation } from '../types/aurora';
+import { ApiSettings, AuroraSpace, Conversation } from '../types/aurora';
 import { ServerKeyFlags } from '../lib/auth';
 import { groupConversationsForSidebar } from '../lib/storage';
+import { resolveSpaceColorKey } from '../lib/spaces';
 import { AuroraOrb } from './AuroraOrb';
 
 interface SidebarProps {
@@ -27,6 +29,10 @@ interface SidebarProps {
   onTogglePin: (id: string) => void;
   onRename: (id: string, nextTitle: string) => void;
   onExportMarkdown: (conv: Conversation) => void;
+  spaces: AuroraSpace[];
+  activeSpaceId: string | null;
+  onSelectActiveSpace: (spaceId: string | null) => void;
+  onOpenSpaces: () => void;
   settings: ApiSettings;
   serverKeys?: ServerKeyFlags;
 }
@@ -42,6 +48,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onTogglePin,
   onRename,
   onExportMarkdown,
+  spaces,
+  activeSpaceId,
+  onSelectActiveSpace,
+  onOpenSpaces,
   settings,
   serverKeys,
 }) => {
@@ -56,6 +66,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     () => groupConversationsForSidebar(conversations, filter),
     [conversations, filter]
   );
+
+  const spaceById = useMemo(() => {
+    const map = new Map<string, AuroraSpace>();
+    for (const s of spaces) map.set(s.id, s);
+    return map;
+  }, [spaces]);
 
   useEffect(() => {
     if (!editingId) return;
@@ -118,6 +134,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <span>New Conversation</span>
         </button>
 
+        <div className="sidebar-space-bar">
+          <label className="sidebar-space-select-wrap" title="Active Space for new chats">
+            <Layers size={13} className="sidebar-space-icon" />
+            <select
+              className="sidebar-space-select"
+              aria-label="Active Space"
+              value={activeSpaceId || ''}
+              onChange={(e) => onSelectActiveSpace(e.target.value || null)}
+            >
+              <option value="">Default Aurora</option>
+              {spaces.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="sidebar-space-manage-btn"
+            onClick={onOpenSpaces}
+            title="Manage Spaces & Personas"
+            aria-label="Manage Spaces"
+          >
+            Spaces
+          </button>
+        </div>
+
         <div className="sidebar-search-wrap">
           <div className="sidebar-search">
             <Search size={14} />
@@ -150,6 +194,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </div>
                 {group.items.map((conv) => {
                   const reportCount = conv.messages.filter((m) => Boolean(m.reportData)).length;
+                  const convSpace = conv.spaceId ? spaceById.get(conv.spaceId) : undefined;
                   const isEditing = editingId === conv.id;
                   return (
                     <div
@@ -203,6 +248,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       ) : (
                         <>
                           <span className="sidebar-item-title">{conv.title}</span>
+                          {convSpace && (
+                            <span
+                              className={`sidebar-space-badge space-color--${resolveSpaceColorKey(
+                                convSpace.color
+                              )}`}
+                              title={`Space: ${convSpace.name}`}
+                            >
+                              {convSpace.name}
+                            </span>
+                          )}
                           {reportCount > 0 && (
                             <span className="sidebar-item-badge">{reportCount}</span>
                           )}
