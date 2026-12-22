@@ -4,6 +4,7 @@ import {
   GeneratedImageAsset,
   ImageAspectRatio,
   ImageModelId,
+  ReportTheme,
 } from '../types/aurora';
 
 const CONVERSATIONS_KEY = 'aurora_v2_conversations';
@@ -24,6 +25,32 @@ export const VALID_IMAGE_ASPECT_RATIOS: ImageAspectRatio[] = [
   '9:16',
   '3:4',
 ];
+
+export const VALID_REPORT_THEMES: ReportTheme[] = [
+  'aurora-cobalt',
+  'editorial-ivory',
+  'obsidian-mono',
+];
+
+const THEME_COLOR_MAP: Record<ReportTheme, string> = {
+  'aurora-cobalt': '#040A18',
+  'editorial-ivory': '#FAF8F4',
+  'obsidian-mono': '#09090B',
+};
+
+export function applyDocumentTheme(theme: ReportTheme): void {
+  if (typeof document === 'undefined') return;
+  const resolved: ReportTheme = VALID_REPORT_THEMES.includes(theme)
+    ? theme
+    : DEFAULT_SETTINGS.defaultReportTheme;
+  document.documentElement.dataset.theme = resolved;
+  document.documentElement.style.colorScheme =
+    resolved === 'editorial-ivory' ? 'light' : 'dark';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', THEME_COLOR_MAP[resolved]);
+  }
+}
 
 export const DEFAULT_SETTINGS: ApiSettings = {
   geminiKey: '',
@@ -52,10 +79,16 @@ export function loadSettings(): ApiSettings {
     )
       ? (parsed.defaultImageAspectRatio as ImageAspectRatio)
       : DEFAULT_SETTINGS.defaultImageAspectRatio;
+    const defaultReportTheme = VALID_REPORT_THEMES.includes(
+      parsed.defaultReportTheme as ReportTheme
+    )
+      ? (parsed.defaultReportTheme as ReportTheme)
+      : DEFAULT_SETTINGS.defaultReportTheme;
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       model: DEFAULT_SETTINGS.model,
+      defaultReportTheme,
       imageModel,
       defaultImageAspectRatio,
     };

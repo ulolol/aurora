@@ -41,7 +41,8 @@ export const ArtifactStudioModal: React.FC<ArtifactStudioModalProps> = ({
 
   useEffect(() => {
     setFormat(initialFormat);
-  }, [initialFormat, report?.id]);
+    setTheme(initialTheme);
+  }, [initialFormat, initialTheme, report?.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -485,7 +485,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         <div className="field-group">
           <label className="field-label" htmlFor="themeSelect">
-            Default Artifact Visual Theme
+            Visual Theme (Workspace &amp; Artifacts)
           </label>
           <select
             id="themeSelect"

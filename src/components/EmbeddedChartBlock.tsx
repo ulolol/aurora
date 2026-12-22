@@ -23,8 +23,8 @@ import {
   Maximize2,
   AlertTriangle,
 } from 'lucide-react';
-import { InlineChartSpec } from '../types/aurora';
-import { slugifyFilename } from '../lib/generators/shared';
+import { InlineChartSpec, ReportTheme } from '../types/aurora';
+import { THEME_PALETTES, slugifyFilename } from '../lib/generators/shared';
 import type { LightboxItem } from './VisualLightboxModal';
 
 ChartJS.register(
@@ -73,6 +73,7 @@ export interface EmbeddedChartBlockProps {
   rawJson: string;
   parseError?: string;
   isComplete: boolean;
+  theme?: ReportTheme;
   onOpenLightbox?: (item: LightboxItem) => void;
 }
 
@@ -88,12 +89,27 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
   rawJson,
   parseError,
   isComplete,
+  theme = 'aurora-cobalt',
   onOpenLightbox,
 }) => {
   const [viewMode, setViewMode] = useState<'chart' | 'json'>('chart');
   const [copied, setCopied] = useState(false);
   const [textScale, setTextScale] = useState<number>(() => readTextScale());
   const chartWrapRef = useRef<HTMLDivElement | null>(null);
+
+  const paletteConfig = THEME_PALETTES[theme] || THEME_PALETTES['aurora-cobalt'];
+  const isLight = !paletteConfig.isDark;
+  const chartPalette = isLight ? paletteConfig.chartPalette : AURORA_CHART_PALETTE;
+  const exportBg =
+    theme === 'editorial-ivory'
+      ? '#ffffff'
+      : theme === 'obsidian-mono'
+        ? '#121216'
+        : '#0b1124';
+  const labelColor = isLight ? 'rgba(15, 23, 42, 0.85)' : 'rgba(226, 236, 255, 0.86)';
+  const tickColor = isLight ? 'rgba(71, 85, 105, 0.88)' : 'rgba(176, 196, 230, 0.78)';
+  const gridColor = isLight ? 'rgba(15, 23, 42, 0.08)' : 'rgba(148, 184, 255, 0.09)';
+  const axisBorderColor = isLight ? 'rgba(15, 23, 42, 0.14)' : 'rgba(148, 184, 255, 0.14)';
 
   useEffect(() => {
     const syncScale = () => setTextScale(readTextScale());
@@ -111,7 +127,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
       out.height = canvas.height;
       const ctx = out.getContext('2d');
       if (!ctx) return canvas.toDataURL('image/png', 1);
-      ctx.fillStyle = '#0b1124';
+      ctx.fillStyle = exportBg;
       ctx.fillRect(0, 0, out.width, out.height);
       ctx.drawImage(canvas, 0, 0);
       return out.toDataURL('image/png', 1);
@@ -159,16 +175,16 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
 
   const baseTooltip = useMemo(
     () => ({
-      backgroundColor: 'rgba(6, 12, 28, 0.94)',
-      borderColor: 'rgba(94, 194, 255, 0.35)',
+      backgroundColor: isLight ? 'rgba(255, 255, 255, 0.96)' : 'rgba(6, 12, 28, 0.94)',
+      borderColor: isLight ? 'rgba(29, 78, 216, 0.25)' : 'rgba(94, 194, 255, 0.35)',
       borderWidth: 1,
-      titleColor: '#f5f8ff',
-      bodyColor: '#d9e6ff',
+      titleColor: isLight ? '#0f172a' : '#f5f8ff',
+      bodyColor: isLight ? '#334155' : '#d9e6ff',
       padding: 10,
       cornerRadius: 10,
       displayColors: true,
     }),
-    []
+    [isLight]
   );
 
   const chartData = useMemo(() => {
@@ -178,7 +194,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
       const series = spec.points || [];
       return {
         datasets: series.map((s, idx) => {
-          const color = s.color || AURORA_CHART_PALETTE[idx % AURORA_CHART_PALETTE.length];
+          const color = s.color || chartPalette[idx % chartPalette.length];
           return {
             label: s.name,
             data: s.data.map((pt) => ({ x: pt.x, y: pt.y, ptLabel: pt.label })),
@@ -198,7 +214,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
     if (spec.type === 'donut' || spec.type === 'pie') {
       const primary = series[0];
       const bgColors = labels.map(
-        (_, idx) => AURORA_CHART_PALETTE[idx % AURORA_CHART_PALETTE.length]
+        (_, idx) => chartPalette[idx % chartPalette.length]
       );
       return {
         labels,
@@ -207,7 +223,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
             label: primary?.name || spec.title,
             data: primary?.values || [],
             backgroundColor: bgColors.map((c) => hexToRgba(c, 0.85)),
-            borderColor: '#0b1124',
+            borderColor: exportBg,
             borderWidth: 2,
             hoverOffset: 6,
           },
@@ -221,21 +237,21 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         datasets: series.map((s, idx) => {
           const usePerBarColors = series.length === 1 && spec.type !== 'grouped-bar';
           const baseColor =
-            s.color || AURORA_CHART_PALETTE[idx % AURORA_CHART_PALETTE.length];
+            s.color || chartPalette[idx % chartPalette.length];
           return {
             label: s.name,
             data: s.values,
             backgroundColor: usePerBarColors
               ? labels.map((_, lIdx) =>
                   hexToRgba(
-                    AURORA_CHART_PALETTE[lIdx % AURORA_CHART_PALETTE.length],
+                    chartPalette[lIdx % chartPalette.length],
                     0.82
                   )
                 )
               : hexToRgba(baseColor, 0.82),
             borderColor: usePerBarColors
               ? labels.map(
-                  (_, lIdx) => AURORA_CHART_PALETTE[lIdx % AURORA_CHART_PALETTE.length]
+                  (_, lIdx) => chartPalette[lIdx % chartPalette.length]
                 )
               : baseColor,
             borderWidth: 1,
@@ -249,7 +265,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
     return {
       labels,
       datasets: series.map((s, idx) => {
-        const color = s.color || AURORA_CHART_PALETTE[idx % AURORA_CHART_PALETTE.length];
+        const color = s.color || chartPalette[idx % chartPalette.length];
         const isArea = spec.type === 'area';
         const isRadar = spec.type === 'radar';
         return {
@@ -262,14 +278,14 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
           tension: 0.34,
           borderWidth: 2.4,
           pointBackgroundColor: color,
-          pointBorderColor: '#0b1124',
+          pointBorderColor: exportBg,
           pointBorderWidth: 1.5,
           pointRadius: 3.5,
           pointHoverRadius: 6,
         };
       }),
     };
-  }, [spec]);
+  }, [spec, chartPalette, exportBg]);
 
   if (!isComplete) {
     return (
@@ -331,7 +347,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         display: showLegend,
         position: 'top' as const,
         labels: {
-          color: 'rgba(226, 236, 255, 0.85)',
+          color: labelColor,
           font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 * textScale },
           usePointStyle: true,
           pointStyleWidth: 10,
@@ -355,20 +371,20 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
     },
     scales: {
       x: {
-        grid: { color: 'rgba(148, 184, 255, 0.09)' },
+        grid: { color: gridColor },
         ticks: {
-          color: 'rgba(176, 196, 230, 0.78)',
+          color: tickColor,
           font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 * textScale },
         },
-        border: { color: 'rgba(148, 184, 255, 0.14)' },
+        border: { color: axisBorderColor },
       },
       y: {
-        grid: { color: 'rgba(148, 184, 255, 0.09)' },
+        grid: { color: gridColor },
         ticks: {
-          color: 'rgba(176, 196, 230, 0.78)',
+          color: tickColor,
           font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 * textScale },
         },
-        border: { color: 'rgba(148, 184, 255, 0.14)' },
+        border: { color: axisBorderColor },
       },
     },
   };
@@ -381,7 +397,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         display: true,
         position: 'right' as const,
         labels: {
-          color: 'rgba(226, 236, 255, 0.86)',
+          color: labelColor,
           font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 * textScale },
           usePointStyle: true,
           padding: 12,
@@ -409,7 +425,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         display: showLegend,
         position: 'top' as const,
         labels: {
-          color: 'rgba(226, 236, 255, 0.85)',
+          color: labelColor,
           font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 * textScale },
           usePointStyle: true,
         },
@@ -418,15 +434,15 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
     },
     scales: {
       r: {
-        angleLines: { color: 'rgba(148, 184, 255, 0.14)' },
-        grid: { color: 'rgba(148, 184, 255, 0.14)' },
+        angleLines: { color: axisBorderColor },
+        grid: { color: axisBorderColor },
         pointLabels: {
-          color: 'rgba(216, 232, 255, 0.85)',
+          color: labelColor,
           font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 * textScale },
         },
         ticks: {
           backdropColor: 'transparent',
-          color: 'rgba(176, 196, 230, 0.7)',
+          color: tickColor,
           font: { size: 10 * textScale },
         },
       },

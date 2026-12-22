@@ -355,13 +355,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 {canEditLastImage && attachments.length === 0 && (
                   <button
                     type="button"
-                    className={`mode-pill ${editLastImage ? 'active image' : ''}`}
-                    style={{
-                      border: '1px solid var(--border-glass)',
-                      background: editLastImage
-                        ? 'rgba(143, 59, 255, 0.34)'
-                        : 'rgba(255, 255, 255, 0.06)',
-                    }}
+                    className={`mode-pill composer-toggle-pill ${editLastImage ? 'active image' : ''}`}
                     onClick={onToggleEditLastImage}
                     title="Use the last generated image as a reference for editing"
                     disabled={isBusy}
@@ -417,13 +411,7 @@ export const Composer: React.FC<ComposerProps> = ({
 
                 <button
                   type="button"
-                  className={`mode-pill ${academicDeepResearch ? 'active' : ''}`}
-                  style={{
-                    border: '1px solid var(--border-glass)',
-                    background: academicDeepResearch
-                      ? 'rgba(47, 125, 246, 0.34)'
-                      : 'rgba(255, 255, 255, 0.06)',
-                  }}
+                  className={`mode-pill composer-toggle-pill ${academicDeepResearch ? 'active' : ''}`}
                   onClick={onToggleAcademicDeepResearch}
                   title="Prioritize 16+ academic databases during Deep Research"
                   disabled={isBusy}

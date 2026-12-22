@@ -136,7 +136,7 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({ onSelectPreset }) => {
             })
           }
         >
-          <ImageIcon size={14} style={{ color: '#c4b5fd' }} />
+          <ImageIcon size={14} style={{ color: 'var(--accent-violet-soft)' }} />
           <span>Generate Image</span>
         </button>
 

@@ -124,7 +124,7 @@ export const PinGate: React.FC<PinGateProps> = ({
 
           {isUnconfigured || isOfflineBlocked ? (
             <div className="pin-setup-box">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: '#ffb190' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, color: 'var(--accent-warm-soft)' }}>
                 <ShieldAlert size={16} />
                 <span>Vercel Setup Required</span>
               </div>

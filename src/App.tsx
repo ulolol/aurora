@@ -15,6 +15,7 @@ import {
   ThinkingLevel,
 } from './types/aurora';
 import {
+  applyDocumentTheme,
   loadConversations,
   loadSettings,
   saveConversations,
@@ -124,6 +125,10 @@ export function App() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    applyDocumentTheme(settings.defaultReportTheme);
+  }, [settings.defaultReportTheme]);
 
   useEffect(() => {
     saveConversations(conversations);

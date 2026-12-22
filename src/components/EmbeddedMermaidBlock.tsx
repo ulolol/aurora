@@ -9,16 +9,84 @@ import {
   GitBranch,
   Maximize2,
 } from 'lucide-react';
+import { ReportTheme } from '../types/aurora';
 import { slugifyFilename } from '../lib/generators/shared';
 import type { LightboxItem } from './VisualLightboxModal';
 
-let mermaidInitialized = false;
+let lastMermaidTheme: ReportTheme | null = null;
 let renderCounter = 0;
 
-async function getInitializedMermaid() {
+function getMermaidThemeVariables(theme: ReportTheme) {
+  if (theme === 'editorial-ivory') {
+    return {
+      darkMode: false,
+      background: '#ffffff',
+      primaryColor: '#eff6ff',
+      primaryTextColor: '#0f172a',
+      primaryBorderColor: '#1d4ed8',
+      lineColor: '#475569',
+      secondaryColor: '#f5f3ff',
+      secondaryTextColor: '#0f172a',
+      secondaryBorderColor: '#7c3aed',
+      tertiaryColor: '#f1f5f9',
+      tertiaryTextColor: '#1e293b',
+      textColor: '#0f172a',
+      mainBkg: '#f8fafc',
+      nodeBorder: '#1d4ed8',
+      clusterBkg: 'rgba(241, 245, 249, 0.9)',
+      clusterBorder: 'rgba(15, 23, 42, 0.18)',
+      edgeLabelBackground: '#ffffff',
+      fontFamily: 'Plus Jakarta Sans, sans-serif',
+    };
+  }
+  if (theme === 'obsidian-mono') {
+    return {
+      darkMode: true,
+      background: '#121216',
+      primaryColor: '#1f1f26',
+      primaryTextColor: '#fafafa',
+      primaryBorderColor: '#38bdf8',
+      lineColor: '#a1a1aa',
+      secondaryColor: '#1c1826',
+      secondaryTextColor: '#fafafa',
+      secondaryBorderColor: '#a78bfa',
+      tertiaryColor: '#18181b',
+      tertiaryTextColor: '#d4d4d8',
+      textColor: '#fafafa',
+      mainBkg: '#18181b',
+      nodeBorder: '#38bdf8',
+      clusterBkg: 'rgba(24, 24, 27, 0.85)',
+      clusterBorder: 'rgba(255, 255, 255, 0.2)',
+      edgeLabelBackground: '#121216',
+      fontFamily: 'Plus Jakarta Sans, sans-serif',
+    };
+  }
+  return {
+    darkMode: true,
+    background: '#0b1124',
+    primaryColor: '#172952',
+    primaryTextColor: '#f5f8ff',
+    primaryBorderColor: '#4aa8ff',
+    lineColor: '#7fb8ff',
+    secondaryColor: '#1c1842',
+    secondaryTextColor: '#f5f8ff',
+    secondaryBorderColor: '#a855f7',
+    tertiaryColor: '#0e1832',
+    tertiaryTextColor: '#d9e6ff',
+    textColor: '#f5f8ff',
+    mainBkg: '#132044',
+    nodeBorder: '#4aa8ff',
+    clusterBkg: 'rgba(14, 24, 52, 0.72)',
+    clusterBorder: 'rgba(145, 204, 255, 0.32)',
+    edgeLabelBackground: '#0b1124',
+    fontFamily: 'Plus Jakarta Sans, sans-serif',
+  };
+}
+
+async function getInitializedMermaid(theme: ReportTheme) {
   const mod = await import('mermaid');
   const mermaid = mod.default;
-  if (!mermaidInitialized) {
+  if (lastMermaidTheme !== theme) {
     mermaid.initialize({
       startOnLoad: false,
       securityLevel: 'strict',
@@ -30,28 +98,9 @@ async function getInitializedMermaid() {
       sequence: {
         useMaxWidth: true,
       },
-      themeVariables: {
-        darkMode: true,
-        background: '#0b1124',
-        primaryColor: '#172952',
-        primaryTextColor: '#f5f8ff',
-        primaryBorderColor: '#4aa8ff',
-        lineColor: '#7fb8ff',
-        secondaryColor: '#1c1842',
-        secondaryTextColor: '#f5f8ff',
-        secondaryBorderColor: '#a855f7',
-        tertiaryColor: '#0e1832',
-        tertiaryTextColor: '#d9e6ff',
-        textColor: '#f5f8ff',
-        mainBkg: '#132044',
-        nodeBorder: '#4aa8ff',
-        clusterBkg: 'rgba(14, 24, 52, 0.72)',
-        clusterBorder: 'rgba(145, 204, 255, 0.32)',
-        edgeLabelBackground: '#0b1124',
-        fontFamily: 'Plus Jakarta Sans, sans-serif',
-      },
+      themeVariables: getMermaidThemeVariables(theme),
     });
-    mermaidInitialized = true;
+    lastMermaidTheme = theme;
   }
   return mermaid;
 }
@@ -86,12 +135,14 @@ function parseSvgDimensions(svgMarkup: string): { width: number; height: number 
 export interface EmbeddedMermaidBlockProps {
   code: string;
   isComplete: boolean;
+  theme?: ReportTheme;
   onOpenLightbox?: (item: LightboxItem) => void;
 }
 
 const EmbeddedMermaidBlock: React.FC<EmbeddedMermaidBlockProps> = ({
   code,
   isComplete,
+  theme = 'aurora-cobalt',
   onOpenLightbox,
 }) => {
   const [svgMarkup, setSvgMarkup] = useState<string>('');
@@ -111,7 +162,7 @@ const EmbeddedMermaidBlock: React.FC<EmbeddedMermaidBlockProps> = ({
 
     void (async () => {
       try {
-        const mermaid = await getInitializedMermaid();
+        const mermaid = await getInitializedMermaid(theme);
         const { svg } = await mermaid.render(renderId, code);
         if (cancelled) return;
         setSvgMarkup(sanitizeMermaidSvg(svg));
@@ -131,7 +182,7 @@ const EmbeddedMermaidBlock: React.FC<EmbeddedMermaidBlockProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [code, isComplete]);
+  }, [code, isComplete, theme]);
 
   const handleCopy = async () => {
     try {
@@ -175,7 +226,12 @@ const EmbeddedMermaidBlock: React.FC<EmbeddedMermaidBlockProps> = ({
         canvas.height = (height + pad * 2) * scale;
         const ctx = canvas.getContext('2d');
         if (ctx) {
-          ctx.fillStyle = '#0b1124';
+          ctx.fillStyle =
+            theme === 'editorial-ivory'
+              ? '#ffffff'
+              : theme === 'obsidian-mono'
+                ? '#121216'
+                : '#0b1124';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, pad * scale, pad * scale, width * scale, height * scale);
           const pngUrl = canvas.toDataURL('image/png', 1);

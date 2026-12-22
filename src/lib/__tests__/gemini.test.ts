@@ -11,6 +11,7 @@ import {
   parseKeysJson,
   resolveWriteOnlyKey,
   saveConversations,
+  saveSettings,
 } from '../storage';
 import { ChatMessage, Conversation, GeminiContent } from '../../types/aurora';
 
@@ -403,5 +404,26 @@ describe('Gemini Helium payload builder & storage helpers', () => {
     expect(rawStored).not.toContain('VERY_LARGE_BASE64');
     const parsed = JSON.parse(rawStored) as Conversation[];
     expect(parsed[0].messages[0].generatedImages?.[0].status).toBe('error');
+  });
+
+  it('persists valid defaultReportTheme values and falls back on invalid values', () => {
+    const storageMap = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => storageMap.get(key) ?? null,
+      setItem: (key: string, val: string) => storageMap.set(key, val),
+      removeItem: (key: string) => storageMap.delete(key),
+    });
+
+    saveSettings({ ...DEFAULT_SETTINGS, defaultReportTheme: 'editorial-ivory' });
+    expect(loadSettings().defaultReportTheme).toBe('editorial-ivory');
+
+    saveSettings({ ...DEFAULT_SETTINGS, defaultReportTheme: 'obsidian-mono' });
+    expect(loadSettings().defaultReportTheme).toBe('obsidian-mono');
+
+    storageMap.set(
+      'aurora_v2_settings',
+      JSON.stringify({ defaultReportTheme: 'unknown-theme' })
+    );
+    expect(loadSettings().defaultReportTheme).toBe('aurora-cobalt');
   });
 });

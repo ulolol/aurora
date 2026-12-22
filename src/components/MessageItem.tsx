@@ -206,7 +206,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <span style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>Academic</span>
             )}
             {message.mode === 'image' && (
-              <span style={{ color: '#c4b5fd', fontWeight: 600 }}>Image</span>
+              <span style={{ color: 'var(--accent-violet-soft)', fontWeight: 600 }}>Image</span>
             )}
             <span>{timeLabel}</span>
           </div>
@@ -398,6 +398,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                           rawJson={seg.rawJson}
                           parseError={seg.parseError}
                           isComplete={seg.isComplete}
+                          theme={defaultTheme}
                           onOpenLightbox={onOpenLightbox}
                         />
                       </Suspense>
@@ -418,6 +419,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                         <EmbeddedMermaidBlock
                           code={seg.code}
                           isComplete={seg.isComplete}
+                          theme={defaultTheme}
                           onOpenLightbox={onOpenLightbox}
                         />
                       </Suspense>
@@ -551,7 +553,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                     onClick={() => onOpenArtifact(message.reportData!, 'pdf')}
                   >
                     <span className="artifact-format-title">
-                      <FileText size={15} style={{ color: '#a78bfa' }} />
+                      <FileText size={15} style={{ color: 'var(--accent-violet-soft)' }} />
                       PDF Report
                     </span>
                     <span className="artifact-format-sub">
