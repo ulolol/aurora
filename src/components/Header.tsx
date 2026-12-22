@@ -51,21 +51,10 @@ export const Header: React.FC<HeaderProps> = ({
         </span>
         <button
           type="button"
+          className="header-new-btn"
           onClick={onNewChat}
           title="Start new conversation"
           aria-label="New conversation"
-          style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            width: 22,
-            height: 22,
-            borderRadius: '50%',
-            border: '1px solid rgba(255,255,255,0.2)',
-            background: 'rgba(255,255,255,0.1)',
-            color: '#fff',
-            cursor: 'pointer',
-          }}
         >
           <Plus size={13} />
         </button>

@@ -117,8 +117,7 @@ export const VisualLightboxModal: React.FC<VisualLightboxModalProps> = ({
             </button>
             <button
               type="button"
-              className="glass-icon-btn"
-              style={{ width: 34, height: 34 }}
+              className="glass-icon-btn glass-icon-btn--md"
               onClick={onClose}
               aria-label="Close preview"
             >

@@ -159,8 +159,7 @@ export const ArtifactStudioModal: React.FC<ArtifactStudioModalProps> = ({
 
             <button
               type="button"
-              className="glass-icon-btn"
-              style={{ width: 34, height: 34 }}
+              className="glass-icon-btn glass-icon-btn--md"
               onClick={onClose}
               aria-label="Close Artifact Studio"
             >

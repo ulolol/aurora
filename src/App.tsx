@@ -837,7 +837,7 @@ export function App() {
         <div className="pin-gate-viewport">
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
             <AuroraOrb size="lg" state="thinking" />
-            <span style={{ fontSize: 13, color: 'var(--text-muted)', fontWeight: 600 }}>
+            <span className="pin-checking-label">
               Checking Aurora access...
             </span>
           </div>

@@ -73,8 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </div>
           <button
             type="button"
-            className="glass-icon-btn"
-            style={{ width: 32, height: 32 }}
+            className="glass-icon-btn glass-icon-btn--sm"
             onClick={onClose}
             aria-label="Close sidebar"
           >
@@ -101,7 +100,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         <div className="sidebar-list">
           {grouped.length === 0 ? (
-            <div style={{ padding: '24px 12px', textAlign: 'center', fontSize: 12.5, color: 'var(--text-muted)' }}>
+            <div className="sidebar-empty">
               {conversations.length === 0
                 ? 'No conversations yet. Ask Aurora anything to begin.'
                 : 'No matching conversations.'}

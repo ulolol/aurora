@@ -215,7 +215,7 @@ export const EmbeddedImageBlock: React.FC<EmbeddedImageBlockProps> = ({
           style={{ aspectRatio: ratioToCss(effectiveRatio) }}
         >
           <Sparkles size={20} style={{ color: 'var(--accent-cyan)' }} />
-          <div style={{ fontWeight: 600, fontSize: 13.5 }}>
+          <div className="media-shimmer-title">
             {isStreamingBlock ? 'Preparing image prompt...' : 'Generating image with Aurora...'}
           </div>
           {effectivePrompt && (

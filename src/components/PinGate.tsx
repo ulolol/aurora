@@ -179,7 +179,7 @@ export const PinGate: React.FC<PinGateProps> = ({
               )}
 
               <div className="pin-options-row">
-                <label className="checkbox-row" style={{ fontSize: 12.5 }}>
+                <label className="checkbox-row" style={{ fontSize: 'calc(12.5px * var(--text-scale))' }}>
                   <input
                     type="checkbox"
                     checked={remember}

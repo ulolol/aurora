@@ -6,13 +6,6 @@ export interface AuroraOrbProps {
   className?: string;
 }
 
-const SIZE_MAP: Record<NonNullable<AuroraOrbProps['size']>, number> = {
-  xs: 22,
-  sm: 28,
-  md: 36,
-  lg: 54,
-};
-
 /**
  * Custom luminous Aurora Orb emblem inspired by the Orbix Studio glowing blue pearl sphere.
  */
@@ -21,20 +14,17 @@ export const AuroraOrb: React.FC<AuroraOrbProps> = ({
   state = 'idle',
   className = '',
 }) => {
-  const px = SIZE_MAP[size];
   const isAnimating = state !== 'idle';
 
   return (
     <span
-      className={`aurora-orb aurora-orb--${state} ${className}`}
+      className={`aurora-orb aurora-orb--${size} aurora-orb--${state} ${className}`}
       aria-hidden="true"
       style={{
         position: 'relative',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
-        width: px,
-        height: px,
         borderRadius: '50%',
         flexShrink: 0,
         background:
@@ -56,8 +46,6 @@ export const AuroraOrb: React.FC<AuroraOrbProps> = ({
       }}
     >
       <svg
-        width={px}
-        height={px}
         viewBox="0 0 40 40"
         fill="none"
         style={{ display: 'block', borderRadius: '50%' }}

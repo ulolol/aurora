@@ -193,47 +193,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </label>
 
         {opts.serverActive && opts.mode !== 'saved' && !opts.importedVal && !opts.newVal.trim() && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 7,
-              fontSize: 12,
-              padding: '7px 11px',
-              borderRadius: 10,
-              background: 'rgba(52, 211, 153, 0.12)',
-              border: '1px solid rgba(52, 211, 153, 0.28)',
-              color: 'var(--accent-emerald)',
-            }}
-          >
+          <div className="settings-banner">
             <ShieldCheck size={14} />
             <span>{opts.serverBannerText}</span>
           </div>
         )}
 
         {opts.importedVal ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              padding: '10px 13px',
-              borderRadius: 13,
-              background: 'rgba(52, 211, 153, 0.1)',
-              border: '1px solid rgba(52, 211, 153, 0.3)',
-              fontSize: 12.5,
-              color: 'var(--accent-emerald)',
-            }}
-          >
-            <span style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          <div className="settings-key-row settings-key-row--staged">
+            <span style={{ display: 'flex', alignItems: 'center', gap: 'calc(7px * var(--ui-scale))' }}>
               <Lock size={14} />
               <span>New key staged from JSON (hidden) — Save to apply</span>
             </span>
             <button
               type="button"
-              className="btn-ghost"
-              style={{ padding: '5px 10px', fontSize: 12 }}
+              className="btn-ghost settings-mini-btn"
               onClick={() => {
                 opts.clearImported();
                 opts.setMode(opts.hasExisting ? 'saved' : 'replacing');
@@ -243,29 +217,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
         ) : opts.mode === 'saved' && opts.hasExisting ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              padding: '10px 13px',
-              borderRadius: 13,
-              background: 'rgba(255, 255, 255, 0.05)',
-              border: '1px solid rgba(145, 204, 255, 0.24)',
-              fontSize: 12.5,
-              color: 'var(--text-secondary)',
-            }}
-          >
-            <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="settings-key-row settings-key-row--saved">
+            <span style={{ display: 'flex', alignItems: 'center', gap: 'calc(7px * var(--ui-scale))' }}>
               <Lock size={14} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
               <span>Key saved • Hidden for safety (cannot be viewed again)</span>
             </span>
-            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'flex', gap: 'calc(6px * var(--ui-scale))', flexShrink: 0 }}>
               <button
                 type="button"
-                className="btn-ghost"
-                style={{ padding: '5px 10px', fontSize: 12 }}
+                className="btn-ghost settings-mini-btn"
                 onClick={() => {
                   opts.setNewVal('');
                   opts.setMode('replacing');
@@ -276,8 +236,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
               <button
                 type="button"
-                className="btn-ghost"
-                style={{ padding: '5px 10px', fontSize: 12, color: 'var(--accent-danger)' }}
+                className="btn-ghost settings-mini-btn"
+                style={{ color: 'var(--accent-danger)' }}
                 onClick={() => {
                   opts.setNewVal('');
                   opts.setMode('cleared');
@@ -289,26 +249,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
         ) : opts.mode === 'cleared' ? (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              padding: '10px 13px',
-              borderRadius: 13,
-              background: 'rgba(251, 113, 133, 0.09)',
-              border: '1px solid rgba(251, 113, 133, 0.28)',
-              fontSize: 12.5,
-              color: '#fda4af',
-            }}
-          >
+          <div className="settings-key-row settings-key-row--cleared">
             <span>Key cleared — click Save Settings to apply, or enter a new key.</span>
-            <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'flex', gap: 'calc(6px * var(--ui-scale))', flexShrink: 0 }}>
               <button
                 type="button"
-                className="btn-ghost"
-                style={{ padding: '5px 10px', fontSize: 12 }}
+                className="btn-ghost settings-mini-btn"
                 onClick={() => opts.setMode('replacing')}
               >
                 Enter New Key
@@ -316,8 +262,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {opts.hasExisting && (
                 <button
                   type="button"
-                  className="btn-ghost"
-                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  className="btn-ghost settings-mini-btn"
                   onClick={() => opts.setMode('saved')}
                 >
                   Keep Saved
@@ -326,7 +271,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
         ) : (
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 'calc(7px * var(--ui-scale))' }}>
             <input
               id={opts.id}
               className="field-input"
@@ -365,8 +310,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
           <button
             type="button"
-            className="glass-icon-btn"
-            style={{ width: 34, height: 34 }}
+            className="glass-icon-btn glass-icon-btn--md"
             onClick={onClose}
             aria-label="Close settings"
           >
@@ -379,7 +323,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
               Import Legacy Keys JSON
             </div>
-            <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+            <div className="settings-sub-hint">
               Supports Aurora&apos;s <code>{`{"gemini": "...", "tavily": "..."}`}</code> file.
             </div>
           </div>
@@ -402,16 +346,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {jsonNotice && (
           <div
-            style={{
-              fontSize: 12.5,
-              padding: '8px 12px',
-              borderRadius: 10,
-              background:
-                jsonNotice.type === 'ok'
-                  ? 'rgba(52, 211, 153, 0.12)'
-                  : 'rgba(251, 113, 133, 0.14)',
-              color: jsonNotice.type === 'ok' ? 'var(--accent-emerald)' : 'var(--accent-danger)',
-            }}
+            className={`settings-notice ${
+              jsonNotice.type === 'ok' ? 'settings-notice--ok' : 'settings-notice--err'
+            }`}
           >
             {jsonNotice.text}
           </div>
@@ -436,7 +373,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               href="https://aistudio.google.com/apikey"
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: 'var(--accent-coral)', fontSize: 11.5, textDecoration: 'none' }}
+              className="settings-link"
             >
               Get key
             </a>
@@ -458,7 +395,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           clearImported: () => setImportedTavilyKey(''),
         })}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div className="settings-grid-2">
           <div className="field-group">
             <span className="field-label">AI Engine</span>
             <div
@@ -508,7 +445,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </select>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div className="settings-grid-2">
           <div className="field-group">
             <label className="field-label" htmlFor="drAgentSelect">
               Deep Research Agent Profile
@@ -562,7 +499,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </select>
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+        <div className="settings-grid-2">
           <div className="field-group">
             <label className="field-label" htmlFor="imageModelSelect">
               Default Image Model

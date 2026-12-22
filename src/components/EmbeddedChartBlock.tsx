@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArcElement,
   BarElement,
@@ -76,6 +76,13 @@ export interface EmbeddedChartBlockProps {
   onOpenLightbox?: (item: LightboxItem) => void;
 }
 
+function readTextScale(): number {
+  if (typeof window === 'undefined') return 0.8;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue('--text-scale');
+  const parsed = parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0.8;
+}
+
 const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
   spec,
   rawJson,
@@ -85,7 +92,15 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
 }) => {
   const [viewMode, setViewMode] = useState<'chart' | 'json'>('chart');
   const [copied, setCopied] = useState(false);
+  const [textScale, setTextScale] = useState<number>(() => readTextScale());
   const chartWrapRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const syncScale = () => setTextScale(readTextScale());
+    syncScale();
+    window.addEventListener('resize', syncScale);
+    return () => window.removeEventListener('resize', syncScale);
+  }, []);
 
   const exportChartPngDataUrl = (): string | null => {
     const canvas = chartWrapRef.current?.querySelector('canvas');
@@ -265,7 +280,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
             <span>Building interactive chart...</span>
           </span>
         </div>
-        <div className="aurora-media-shimmer" style={{ height: 220 }}>
+        <div className="aurora-media-shimmer" style={{ height: 'calc(220px * var(--ui-scale))' }}>
           <span>Preparing dataset &amp; axes...</span>
         </div>
       </div>
@@ -317,7 +332,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         position: 'top' as const,
         labels: {
           color: 'rgba(226, 236, 255, 0.85)',
-          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 },
+          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 * textScale },
           usePointStyle: true,
           pointStyleWidth: 10,
           boxHeight: 8,
@@ -343,7 +358,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         grid: { color: 'rgba(148, 184, 255, 0.09)' },
         ticks: {
           color: 'rgba(176, 196, 230, 0.78)',
-          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 },
+          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 * textScale },
         },
         border: { color: 'rgba(148, 184, 255, 0.14)' },
       },
@@ -351,7 +366,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         grid: { color: 'rgba(148, 184, 255, 0.09)' },
         ticks: {
           color: 'rgba(176, 196, 230, 0.78)',
-          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 },
+          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 * textScale },
         },
         border: { color: 'rgba(148, 184, 255, 0.14)' },
       },
@@ -367,7 +382,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         position: 'right' as const,
         labels: {
           color: 'rgba(226, 236, 255, 0.86)',
-          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 },
+          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 * textScale },
           usePointStyle: true,
           padding: 12,
         },
@@ -395,7 +410,7 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         position: 'top' as const,
         labels: {
           color: 'rgba(226, 236, 255, 0.85)',
-          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 },
+          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11.5 * textScale },
           usePointStyle: true,
         },
       },
@@ -407,12 +422,12 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         grid: { color: 'rgba(148, 184, 255, 0.14)' },
         pointLabels: {
           color: 'rgba(216, 232, 255, 0.85)',
-          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 },
+          font: { family: "'Plus Jakarta Sans', sans-serif", size: 11 * textScale },
         },
         ticks: {
           backdropColor: 'transparent',
           color: 'rgba(176, 196, 230, 0.7)',
-          font: { size: 10 },
+          font: { size: 10 * textScale },
         },
       },
     },
@@ -530,7 +545,12 @@ const EmbeddedChartBlock: React.FC<EmbeddedChartBlockProps> = ({
         <div
           ref={chartWrapRef}
           className="aurora-chart-canvas-wrap"
-          style={{ height: spec.type === 'donut' || spec.type === 'pie' ? 280 : 300 }}
+          style={{
+            height:
+              spec.type === 'donut' || spec.type === 'pie'
+                ? 'calc(280px * var(--ui-scale))'
+                : 'calc(300px * var(--ui-scale))',
+          }}
         >
           {renderChart()}
         </div>

@@ -216,7 +216,7 @@ const EmbeddedMermaidBlock: React.FC<EmbeddedMermaidBlockProps> = ({
             <span>Drafting diagram...</span>
           </span>
         </div>
-        <div className="aurora-media-shimmer" style={{ height: 180 }}>
+        <div className="aurora-media-shimmer" style={{ height: 'calc(180px * var(--ui-scale))' }}>
           <span>Composing Mermaid nodes &amp; edges...</span>
         </div>
       </div>
@@ -297,7 +297,7 @@ const EmbeddedMermaidBlock: React.FC<EmbeddedMermaidBlockProps> = ({
           dangerouslySetInnerHTML={{ __html: svgMarkup }}
         />
       ) : (
-        <div className="aurora-media-shimmer" style={{ height: 150 }}>
+        <div className="aurora-media-shimmer" style={{ height: 'calc(150px * var(--ui-scale))' }}>
           <span>Rendering diagram...</span>
         </div>
       )}

@@ -111,7 +111,8 @@ export const Composer: React.FC<ComposerProps> = ({
     const el = textareaRef.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 170)}px`;
+    const maxPx = parseFloat(getComputedStyle(el).maxHeight) || 150;
+    el.style.height = `${Math.min(el.scrollHeight, maxPx)}px`;
   }, [value, textareaRef]);
 
   useEffect(() => {

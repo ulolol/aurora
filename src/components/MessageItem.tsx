@@ -271,8 +271,8 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   <Sparkles size={18} />
                 </span>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: 14.5 }}>Aurora Deep Research</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                  <div className="research-card-title">Aurora Deep Research</div>
+                  <div className="research-card-sub">
                     {progress.engine === 'interactions'
                       ? 'AuroraAI Research Agent'
                       : 'AuroraAI Parallel Research'}{' '}
@@ -298,10 +298,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   />
                 ))}
               </div>
-              <span style={{ fontSize: 13, fontWeight: 500, color: '#fff', flex: 1 }}>
+              <span className="research-status-text">
                 {progress.statusText}
               </span>
-              <span style={{ fontSize: 12, color: 'var(--accent-cyan)', fontWeight: 700 }}>
+              <span className="research-source-count">
                 {sourceCountLabel}
               </span>
             </div>
@@ -311,8 +311,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 {progress.discoveredSources.slice(0, 5).map((src, idx) => (
                   <span
                     key={`${src.url}-${idx}`}
-                    className="citation-chip"
-                    style={{ padding: '3px 9px', fontSize: 11 }}
+                    className="citation-chip citation-chip--mini"
                   >
                     <Globe size={10} style={{ color: 'var(--accent-cyan)', flexShrink: 0 }} />
                     <span className="citation-chip-title">{src.domain || src.title}</span>
@@ -336,7 +335,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   <div>
                     <div>{s.label}</div>
                     {s.detail && (
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{s.detail}</div>
+                      <div className="research-step-detail">{s.detail}</div>
                     )}
                   </div>
                 </div>
@@ -348,17 +347,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
         {(!showProgressCard || hasVisibleBody || message.thoughts || message.error) && (
           <div className="assistant-card">
             {message.statusText && message.isStreaming && !message.reportData && (
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  fontSize: 12.5,
-                  color: 'var(--accent-cyan)',
-                  marginBottom: 10,
-                  fontWeight: 600,
-                }}
-              >
+              <div className="streaming-status-row">
                 <Sparkles size={13} />
                 <span>{message.statusText}</span>
               </div>
@@ -384,7 +373,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             {message.error ? (
               <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, color: 'var(--accent-danger)' }}>
                 <AlertCircle size={18} style={{ flexShrink: 0, marginTop: 2 }} />
-                <div style={{ fontSize: 13.5, lineHeight: 1.5 }}>{message.error}</div>
+                <div className="error-box-text">{message.error}</div>
               </div>
             ) : hasVisibleBody ? (
               <div className="reply-segments-stack">
@@ -398,7 +387,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                         key={seg.id}
                         fallback={
                           <div className="aurora-media-card">
-                            <div className="aurora-media-shimmer" style={{ height: 220 }}>
+                            <div className="aurora-media-shimmer" style={{ height: 'calc(220px * var(--ui-scale))' }}>
                               <span>Loading interactive chart engine...</span>
                             </div>
                           </div>
@@ -420,7 +409,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                         key={seg.id}
                         fallback={
                           <div className="aurora-media-card">
-                            <div className="aurora-media-shimmer" style={{ height: 180 }}>
+                            <div className="aurora-media-shimmer" style={{ height: 'calc(180px * var(--ui-scale))' }}>
                               <span>Loading diagram engine...</span>
                             </div>
                           </div>
@@ -485,13 +474,13 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <div className="artifact-card">
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
                   <div>
-                    <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.09em', color: 'var(--accent-coral)' }}>
+                    <div className="artifact-eyebrow">
                       Deep Research Artifact Ready
                     </div>
-                    <div style={{ fontSize: 17, fontWeight: 700, marginTop: 2 }}>
+                    <div className="artifact-title">
                       {message.reportData.title}
                     </div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    <div className="artifact-meta">
                       {message.reportData.engineLabel} • {message.reportData.sources.length} sources • {message.reportData.charts.length} charts
                     </div>
                   </div>
@@ -523,7 +512,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   </div>
                 )}
 
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
+                <div className="artifact-prompt">
                   Choose how to present or export this research:
                 </div>
 
@@ -572,7 +561,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                 </div>
 
                 <div className="artifact-quick-row">
-                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  <span className="artifact-dl-label">
                     Direct downloads:
                   </span>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
