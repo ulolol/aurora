@@ -1,6 +1,4 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
-import DOMPurify from 'dompurify';
-import { marked } from 'marked';
 import {
   AlertCircle,
   Brain,
@@ -26,8 +24,10 @@ import { buildSlideDeckHtml } from '../lib/generators/slideDeckGenerator';
 import { buildInteractiveReportHtml } from '../lib/generators/interactiveReportGenerator';
 import { downloadPdfReport } from '../lib/generators/pdfReportGenerator';
 import { parseReplySegments } from '../lib/replySegments';
+import { CodeBlockEntry, renderMarkdown } from '../lib/markdown';
 import { EmbeddedImageBlock } from './EmbeddedImageBlock';
 import type { LightboxItem } from './VisualLightboxModal';
+import type { CodePreviewItem } from './CodePreviewModal';
 import { AuroraOrb } from './AuroraOrb';
 import {
   WAITING_GLYPH_INTERVAL_MS,
@@ -40,11 +40,6 @@ import {
 const EmbeddedChartBlock = React.lazy(() => import('./EmbeddedChartBlock'));
 const EmbeddedMermaidBlock = React.lazy(() => import('./EmbeddedMermaidBlock'));
 
-marked.setOptions({
-  breaks: true,
-  gfm: true,
-});
-
 interface MessageItemProps {
   message: ChatMessage;
   defaultTheme: ReportTheme;
@@ -52,6 +47,7 @@ interface MessageItemProps {
   onRegenerate?: () => void;
   onRegenerateImage?: (imageKey: string) => void;
   onOpenLightbox?: (item: LightboxItem) => void;
+  onOpenCodePreview?: (item: CodePreviewItem) => void;
   onCancelResearch?: () => void;
 }
 
@@ -62,6 +58,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   onRegenerate,
   onRegenerateImage,
   onOpenLightbox,
+  onOpenCodePreview,
   onCancelResearch,
 }) => {
   const [thoughtsOpen, setThoughtsOpen] = useState(false);
@@ -128,17 +125,67 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     };
   }, [isWaitingForText]);
 
-  const renderMarkdownBlock = (md: string, key: string) => {
-    const raw = marked.parse(md) as string;
-    const clean = DOMPurify.sanitize(raw, {
-      ADD_ATTR: ['target', 'rel'],
-      ALLOW_UNKNOWN_PROTOCOLS: false,
-    });
+  const renderedMarkdownMap = useMemo(() => {
+    const map = new Map<string, { html: string; codeBlocks: CodeBlockEntry[] }>();
+    for (const seg of segments) {
+      if (seg.type === 'markdown') {
+        map.set(seg.id, renderMarkdown(seg.content, seg.id));
+      }
+    }
+    return map;
+  }, [segments]);
+
+  const handleMarkdownClick = async (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    const btn = target?.closest<HTMLButtonElement>('[data-code-action]');
+    if (!btn) return;
+    const action = btn.getAttribute('data-code-action');
+    const segmentId = btn.getAttribute('data-segment-id');
+    const rawIdx = btn.getAttribute('data-code-index');
+    if (!segmentId || rawIdx === null) return;
+    const codeIndex = Number(rawIdx);
+    if (!Number.isInteger(codeIndex) || codeIndex < 0) return;
+    const entry = renderedMarkdownMap.get(segmentId)?.codeBlocks[codeIndex];
+    if (!entry) return;
+
+    if (action === 'preview' && entry.previewable) {
+      onOpenCodePreview?.({
+        code: entry.code,
+        language: entry.language,
+        title: `${entry.displayLanguage} Preview`,
+      });
+      return;
+    }
+
+    if (action === 'copy') {
+      try {
+        await navigator.clipboard.writeText(entry.code);
+        btn.classList.add('is-copied');
+        const label = btn.querySelector('.code-block-btn-label');
+        if (label) label.textContent = 'Copied';
+        const prevTimer = Number(btn.dataset.copyTimer || '0');
+        if (prevTimer) window.clearTimeout(prevTimer);
+        const timerId = window.setTimeout(() => {
+          btn.classList.remove('is-copied');
+          if (label) label.textContent = 'Copy';
+          delete btn.dataset.copyTimer;
+        }, 1600);
+        btn.dataset.copyTimer = String(timerId);
+      } catch {
+        // Ignore clipboard failures
+      }
+    }
+  };
+
+  const renderMarkdownBlock = (key: string) => {
+    const rendered = renderedMarkdownMap.get(key);
+    if (!rendered) return null;
     return (
       <div
         key={key}
         className="markdown-body"
-        dangerouslySetInnerHTML={{ __html: clean }}
+        onClick={(e) => void handleMarkdownClick(e)}
+        dangerouslySetInnerHTML={{ __html: rendered.html }}
       />
     );
   };
@@ -379,7 +426,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               <div className="reply-segments-stack">
                 {segments.map((seg) => {
                   if (seg.type === 'markdown') {
-                    return renderMarkdownBlock(seg.content, seg.id);
+                    return renderMarkdownBlock(seg.id);
                   }
                   if (seg.type === 'chart') {
                     return (

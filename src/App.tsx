@@ -45,6 +45,7 @@ import { Composer } from './components/Composer';
 import { SettingsModal } from './components/SettingsModal';
 import { ArtifactStudioModal } from './components/ArtifactStudioModal';
 import { LightboxItem, VisualLightboxModal } from './components/VisualLightboxModal';
+import { CodePreviewItem, CodePreviewModal } from './components/CodePreviewModal';
 import { PinGate } from './components/PinGate';
 import { AuroraOrb } from './components/AuroraOrb';
 
@@ -88,6 +89,7 @@ export function App() {
   const [studioReport, setStudioReport] = useState<ResearchReportData | null>(null);
   const [studioFormat, setStudioFormat] = useState<ReportFormat>('slides');
   const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null);
+  const [codePreviewItem, setCodePreviewItem] = useState<CodePreviewItem | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -936,6 +938,7 @@ export function App() {
                         : undefined
                     }
                     onOpenLightbox={(item) => setLightboxItem(item)}
+                    onOpenCodePreview={(item) => setCodePreviewItem(item)}
                     onCancelResearch={msg.isStreaming ? handleStop : undefined}
                   />
                 ))}
@@ -996,6 +999,11 @@ export function App() {
       <VisualLightboxModal
         item={lightboxItem}
         onClose={() => setLightboxItem(null)}
+      />
+
+      <CodePreviewModal
+        item={codePreviewItem}
+        onClose={() => setCodePreviewItem(null)}
       />
     </div>
   );
