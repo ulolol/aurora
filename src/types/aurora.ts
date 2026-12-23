@@ -10,7 +10,35 @@ export type ReportFormat = 'slides' | 'report' | 'pdf';
 export type ReportFormatChoice = 'ask' | ReportFormat;
 export type ReportTheme = 'aurora-cobalt' | 'editorial-ivory' | 'obsidian-mono';
 
-export type ChatMode = 'chat' | 'academic' | 'deep-research' | 'image';
+export type ChatMode =
+  | 'chat'
+  | 'academic'
+  | 'deep-research'
+  | 'custom-research'
+  | 'interactive-present'
+  | 'image';
+
+export type InteractivePresentStyle = 'auto' | 'slides' | 'course';
+export type CustomResearchStyle =
+  | 'auto'
+  | 'interactive-app'
+  | 'editorial-dossier'
+  | 'visual-briefing';
+
+export interface CustomHtmlArtifact {
+  id: string;
+  kind: 'interactive-present' | 'custom-research';
+  title: string;
+  subtitle: string;
+  formatLabel: string;
+  themeName: string;
+  html: string;
+  generatedAt: string;
+  engineLabel: string;
+  sources: Citation[];
+  auditScore?: number;
+  attachedFileNames?: string[];
+}
 
 export type ImageModelId =
   | 'gemini-3.1-flash-image-preview'
@@ -263,6 +291,7 @@ export interface ChatMessage {
   citations?: Citation[];
   researchProgress?: ResearchProgress;
   reportData?: ResearchReportData;
+  customArtifact?: CustomHtmlArtifact;
   preferredFormat?: ReportFormatChoice;
   generatedImages?: GeneratedImageAsset[];
   usage?: TokenUsage;

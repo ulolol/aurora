@@ -593,7 +593,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               Fast Parallel (AuroraAI — ~45s, live sources)
             </option>
             <option value="gemini-agent">
-              AuroraAI Deep Research Agent (2–6 min autonomous crawl)
+              AuroraAI Deep Research Agent (autonomous crawl, up to 45 min)
             </option>
           </select>
         </div>

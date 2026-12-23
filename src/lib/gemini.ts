@@ -10,6 +10,7 @@ import {
   TokenUsage,
 } from '../types/aurora';
 import { AuthExpiredError } from './auth';
+import { selectInternalSkills } from './internal/skillsRegistry';
 import { extractDomain } from './storage';
 import { ACADEMIC_DOMAINS, tavilySearch } from './tavily';
 
@@ -553,8 +554,18 @@ export async function streamGeminiChat(opts: StreamChatOptions): Promise<StreamC
         : `You are Aurora, a scientific and academic research assistant. Use Google Search grounding to prioritize peer-reviewed studies and authoritative repositories (${ACADEMIC_DOMAINS.slice(0, 8).join(', ')}, etc.). Cite sources cleanly with links.${VISUAL_EMBEDDING_INSTRUCTIONS}`
       : `You are AuroraAI, an insightful, modern AI assistant. Use Google Search grounding when current facts or verification are needed, format responses cleanly with Markdown, and include source links when citing web data.${VISUAL_EMBEDDING_INSTRUCTIONS}`;
 
+  const lastUserTurn = [...contents].reverse().find((c) => c.role === 'user');
+  const latestUserText = (lastUserTurn?.parts || [])
+    .map((p) => (typeof p.text === 'string' ? p.text : ''))
+    .filter(Boolean)
+    .join('\n');
+  const internalSkills = selectInternalSkills({ mode, prompt: latestUserText });
+  const enrichedBaseInstruction = internalSkills.combinedInstructions
+    ? `${baseInstruction}\n\n${internalSkills.combinedInstructions}`
+    : baseInstruction;
+
   const systemInstruction = composeSystemInstruction({
-    baseInstruction,
+    baseInstruction: enrichedBaseInstruction,
     customSystemPrompt,
     memories,
     spaceFiles,
@@ -788,6 +799,7 @@ export async function generateGeminiContent(opts: {
   useGoogleSearch?: boolean;
   disableTools?: boolean;
   responseMimeType?: string;
+  inlineAttachments?: Array<{ mimeType: string; base64: string }>;
   signal?: AbortSignal;
 }): Promise<{ text: string; citations: Citation[] }> {
   const {
@@ -800,11 +812,25 @@ export async function generateGeminiContent(opts: {
     useGoogleSearch = false,
     disableTools,
     responseMimeType,
+    inlineAttachments,
     signal,
   } = opts;
 
+  const requestParts: GeminiPart[] = [];
+  for (const att of inlineAttachments || []) {
+    if (att.base64) {
+      requestParts.push({
+        inline_data: {
+          mime_type: att.mimeType || 'application/octet-stream',
+          data: att.base64,
+        },
+      });
+    }
+  }
+  requestParts.push({ text: prompt });
+
   const body = buildGeminiRequestBody({
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    contents: [{ role: 'user', parts: requestParts }],
     thinkingLevel,
     includeThoughts: false,
     mode: 'chat',

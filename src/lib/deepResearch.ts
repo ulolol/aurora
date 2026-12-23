@@ -3,6 +3,7 @@ import {
   Attachment,
   Citation,
   DeepResearchEngine,
+  MemoryItem,
   ReportChart,
   ReportKpi,
   ReportSection,
@@ -14,13 +15,34 @@ import {
 } from '../types/aurora';
 import {
   GEMINI_API_BASE,
+  SpaceFileContextItem,
+  composeSystemInstruction,
   generateGeminiContent,
   mergeCitations,
   streamGeminiText,
 } from './gemini';
 import { AuthExpiredError } from './auth';
+import { AttachmentIngestionResult } from './attachmentIngestion';
+import { internalMcpRegistry } from './internal/internalMcp';
 import { extractDomain } from './storage';
 import { ACADEMIC_DOMAINS, tavilySearch } from './tavily';
+
+export const DEEP_RESEARCH_AGENT_TIMEOUT_MS = 45 * 60 * 1000;
+const MAX_CONSECUTIVE_TRANSIENT_POLL_ERRORS = 5;
+
+export function resolveInteractionPollDelayMs(pollIndex: number): number {
+  if (pollIndex < 12) return 5000;
+  if (pollIndex < 42) return 8000;
+  return 10000;
+}
+
+export function formatElapsedDuration(elapsedMs: number): string {
+  const totalSeconds = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = totalSeconds % 60;
+  return `${mins}m ${secs}s`;
+}
 
 export interface InteractionAnnotation {
   url?: string;
@@ -32,25 +54,36 @@ export interface InteractionAnnotation {
 
 export interface InteractionContentPart {
   type?: string;
+  name?: string;
   text?: string;
-  summary?: Array<{ text?: string }>;
+  summary?: string | Array<{ text?: string }>;
+  arguments?: Record<string, unknown>;
+  args?: Record<string, unknown>;
   annotations?: InteractionAnnotation[];
-  result?: Array<{ url?: string; title?: string }>;
+  result?: Array<{ url?: string; uri?: string; title?: string }>;
 }
 
 export interface InteractionOutput {
   type?: string;
   role?: string;
+  name?: string;
   text?: string;
+  arguments?: Record<string, unknown>;
+  args?: Record<string, unknown>;
   annotations?: InteractionAnnotation[];
   content?: InteractionContentPart[];
-  summary?: Array<{ text?: string }>;
+  result?: Array<{ url?: string; uri?: string; title?: string }>;
+  summary?: string | Array<{ text?: string }>;
 }
 
 export interface InteractionStep {
   type?: string;
   role?: string;
+  name?: string;
+  arguments?: Record<string, unknown>;
+  args?: Record<string, unknown>;
   content?: InteractionContentPart[];
+  result?: Array<{ url?: string; uri?: string; title?: string }>;
 }
 
 export interface InteractionResource {
@@ -59,10 +92,33 @@ export interface InteractionResource {
   steps?: InteractionStep[];
   outputs?: InteractionOutput[];
   groundingMetadata?: {
+    webSearchQueries?: string[];
     groundingChunks?: Array<{ web?: { uri?: string; title?: string } }>;
   };
   error?: { code?: number; message?: string };
 }
+
+export interface InteractionActivity {
+  thoughts: string[];
+  queries: string[];
+  urls: string[];
+  latestActionLabel?: string;
+  draftText: string;
+}
+
+const NON_REPORT_TYPES = new Set([
+  'thought',
+  'thought_summary',
+  'google_search_call',
+  'google_search_result',
+  'url_context_call',
+  'url_context_result',
+  'tool_call',
+  'function_call',
+  'function_result',
+  'code_execution_call',
+  'code_execution_result',
+]);
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -132,23 +188,30 @@ export function extractInteractionCitations(resource: InteractionResource): Cita
     }
   };
 
+  const inspectResultItems = (
+    items?: Array<{ url?: string; uri?: string; title?: string }>
+  ) => {
+    if (!Array.isArray(items)) return;
+    for (const r of items) {
+      pushUrl(r.url || r.uri, r.title);
+    }
+  };
+
   const inspectContentParts = (parts?: InteractionContentPart[]) => {
     for (const c of parts || []) {
       inspectAnnotations(c.annotations);
-      if (Array.isArray(c.result)) {
-        for (const r of c.result) {
-          pushUrl(r.url, r.title);
-        }
-      }
+      inspectResultItems(c.result);
     }
   };
 
   for (const out of resource.outputs || []) {
     inspectAnnotations(out.annotations);
+    inspectResultItems(out.result);
     inspectContentParts(out.content);
   }
 
   for (const step of resource.steps || []) {
+    inspectResultItems(step.result);
     inspectContentParts(step.content);
   }
 
@@ -163,13 +226,13 @@ export function extractInteractionReportText(resource: InteractionResource): str
   const chunks: string[] = [];
 
   for (const out of resource.outputs || []) {
-    if (out.type === 'thought') continue;
+    if (out.type && NON_REPORT_TYPES.has(out.type)) continue;
     if (typeof out.text === 'string' && out.text.trim()) {
       chunks.push(out.text.trim());
     }
     if (Array.isArray(out.content)) {
       for (const c of out.content) {
-        if (c.type === 'thought') continue;
+        if (c.type && NON_REPORT_TYPES.has(c.type)) continue;
         if (typeof c.text === 'string' && c.text.trim()) {
           chunks.push(c.text.trim());
         }
@@ -184,9 +247,9 @@ export function extractInteractionReportText(resource: InteractionResource): str
   const steps = resource.steps || [];
   for (let i = steps.length - 1; i >= 0; i--) {
     const s = steps[i];
-    if (s.type === 'thought') continue;
+    if (s.type && NON_REPORT_TYPES.has(s.type)) continue;
     const text = (s.content || [])
-      .filter((c) => c.type !== 'thought')
+      .filter((c) => !c.type || !NON_REPORT_TYPES.has(c.type))
       .map((c) => c.text || '')
       .filter(Boolean)
       .join('\n\n');
@@ -196,40 +259,291 @@ export function extractInteractionReportText(resource: InteractionResource): str
   return '';
 }
 
-function extractInteractionThoughts(resource: InteractionResource): string[] {
-  const notes: string[] = [];
+function truncateNote(text: string, maxLen = 140): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 3)}...`;
+}
 
-  for (const out of resource.outputs || []) {
-    if (out.type === 'thought') {
-      if (typeof out.text === 'string' && out.text.trim()) {
-        notes.push(out.text.trim());
-      }
-      for (const s of out.summary || []) {
-        if (s.text?.trim()) notes.push(s.text.trim());
+function pushUnique(list: string[], value?: string): void {
+  const clean = (value || '').replace(/\s+/g, ' ').trim();
+  if (!clean) return;
+  if (!list.includes(clean)) list.push(clean);
+}
+
+function extractSummaryStrings(
+  summary: string | Array<{ text?: string }> | undefined
+): string[] {
+  if (!summary) return [];
+  if (typeof summary === 'string') {
+    const trimmed = summary.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (Array.isArray(summary)) {
+    return summary
+      .map((s) => (typeof s?.text === 'string' ? s.text.trim() : ''))
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function extractToolArgsActivity(
+  type: string | undefined,
+  name: string | undefined,
+  rawArgs: Record<string, unknown> | undefined,
+  queries: string[],
+  urls: string[]
+): void {
+  if (!rawArgs || typeof rawArgs !== 'object') return;
+  const kind = `${type || ''} ${name || ''}`.toLowerCase();
+
+  const queryFields = [rawArgs.query, rawArgs.search_query, rawArgs.q];
+  for (const val of queryFields) {
+    if (typeof val === 'string') pushUnique(queries, val);
+  }
+  if (Array.isArray(rawArgs.queries)) {
+    for (const val of rawArgs.queries) {
+      if (typeof val === 'string') pushUnique(queries, val);
+    }
+  }
+
+  if (kind.includes('url_context') || kind.includes('fetch') || kind.includes('browse')) {
+    const urlFields = [rawArgs.url, rawArgs.uri];
+    for (const val of urlFields) {
+      if (typeof val === 'string' && /^https?:\/\//i.test(val)) pushUnique(urls, val);
+    }
+    if (Array.isArray(rawArgs.urls)) {
+      for (const val of rawArgs.urls) {
+        if (typeof val === 'string' && /^https?:\/\//i.test(val)) pushUnique(urls, val);
       }
     }
-    for (const c of out.content || []) {
-      if (c.type === 'thought') {
-        if (typeof c.text === 'string' && c.text.trim()) notes.push(c.text.trim());
-        for (const s of c.summary || []) {
-          if (s.text?.trim()) notes.push(s.text.trim());
+  } else if (typeof rawArgs.url === 'string' && /^https?:\/\//i.test(rawArgs.url)) {
+    pushUnique(urls, rawArgs.url);
+  }
+}
+
+export function extractInteractionActivity(
+  resource: InteractionResource
+): InteractionActivity {
+  const thoughts: string[] = [];
+  const queries: string[] = [];
+  const urls: string[] = [];
+
+  for (const q of resource.groundingMetadata?.webSearchQueries || []) {
+    if (typeof q === 'string') pushUnique(queries, q);
+  }
+
+  const inspectContentParts = (parts?: InteractionContentPart[]) => {
+    for (const c of parts || []) {
+      if (c.type === 'thought' || c.type === 'thought_summary') {
+        if (typeof c.text === 'string') pushUnique(thoughts, c.text);
+        for (const s of extractSummaryStrings(c.summary)) pushUnique(thoughts, s);
+      }
+      if (
+        c.type === 'google_search_call' ||
+        c.type === 'url_context_call' ||
+        c.type === 'tool_call' ||
+        c.type === 'function_call'
+      ) {
+        extractToolArgsActivity(c.type, c.name, c.arguments || c.args, queries, urls);
+      }
+      if (c.type === 'url_context_result' && Array.isArray(c.result)) {
+        for (const r of c.result) {
+          if (typeof (r.url || r.uri) === 'string') pushUnique(urls, r.url || r.uri);
         }
       }
     }
+  };
+
+  for (const out of resource.outputs || []) {
+    if (out.type === 'thought' || out.type === 'thought_summary') {
+      if (typeof out.text === 'string') pushUnique(thoughts, out.text);
+      for (const s of extractSummaryStrings(out.summary)) pushUnique(thoughts, s);
+    }
+    if (
+      out.type === 'google_search_call' ||
+      out.type === 'url_context_call' ||
+      out.type === 'tool_call' ||
+      out.type === 'function_call'
+    ) {
+      extractToolArgsActivity(out.type, out.name, out.arguments || out.args, queries, urls);
+    }
+    if (out.type === 'url_context_result' && Array.isArray(out.result)) {
+      for (const r of out.result) {
+        if (typeof (r.url || r.uri) === 'string') pushUnique(urls, r.url || r.uri);
+      }
+    }
+    inspectContentParts(out.content);
   }
 
   for (const step of resource.steps || []) {
-    if (step.type === 'thought' || step.type === 'tool_call') {
-      const snippet = (step.content || [])
-        .map((c) => c.text || '')
-        .join(' ')
-        .replace(/\s+/g, ' ')
-        .trim();
-      if (snippet) notes.push(snippet);
+    if (step.type === 'thought' || step.type === 'thought_summary') {
+      const snippet = (step.content || []).map((c) => c.text || '').join(' ');
+      pushUnique(thoughts, snippet);
+    } else if (
+      step.type === 'google_search_call' ||
+      step.type === 'url_context_call' ||
+      step.type === 'tool_call' ||
+      step.type === 'function_call'
+    ) {
+      extractToolArgsActivity(step.type, step.name, step.arguments || step.args, queries, urls);
+      const snippet = (step.content || []).map((c) => c.text || '').join(' ');
+      if (snippet.trim()) pushUnique(thoughts, snippet);
     }
+    if (step.type === 'url_context_result' && Array.isArray(step.result)) {
+      for (const r of step.result) {
+        if (typeof (r.url || r.uri) === 'string') pushUnique(urls, r.url || r.uri);
+      }
+    }
+    inspectContentParts(step.content);
   }
 
-  return notes.slice(-6).map((n) => (n.length > 140 ? `${n.slice(0, 137)}...` : n));
+  const trimmedThoughts = thoughts.slice(-6).map((t) => truncateNote(t, 140));
+  const draftText =
+    resource.status === 'completed' ? '' : extractInteractionReportText(resource);
+
+  let latestActionLabel: string | undefined;
+  if (queries.length > 0) {
+    latestActionLabel = `Searching: "${truncateNote(queries[queries.length - 1], 90)}"`;
+  } else if (urls.length > 0) {
+    latestActionLabel = `Reading ${extractDomain(urls[urls.length - 1]) || urls[urls.length - 1]}...`;
+  } else if (trimmedThoughts.length > 0) {
+    latestActionLabel = trimmedThoughts[trimmedThoughts.length - 1];
+  }
+
+  return {
+    thoughts: trimmedThoughts,
+    queries: queries.slice(-6),
+    urls: urls.slice(-6),
+    latestActionLabel,
+    draftText,
+  };
+}
+
+export function buildInteractionProgressStatus(opts: {
+  resource: InteractionResource;
+  activity: InteractionActivity;
+  discoveredSourcesCount: number;
+  elapsedMs: number;
+  hasAttachments: boolean;
+}): {
+  phase: ResearchProgress['phase'];
+  statusText: string;
+  activeStepLabel: string;
+  activeStepDetail: string;
+} {
+  const { resource, activity, discoveredSourcesCount, elapsedMs, hasAttachments } = opts;
+  const elapsedLabel = formatElapsedDuration(elapsedMs);
+  const rawStatus = (resource.status || 'in_progress').toLowerCase();
+  const activeStepDetail = `Agent status: ${resource.status || 'in_progress'} • Elapsed ${elapsedLabel} / 45m`;
+
+  if (activity.draftText.trim().length > 0) {
+    return {
+      phase: 'synthesizing',
+      statusText: 'Drafting Deep Research report...',
+      activeStepLabel: 'Synthesizing final structured report from gathered findings...',
+      activeStepDetail,
+    };
+  }
+
+  if (activity.thoughts.length > 0) {
+    const latestThought = activity.thoughts[activity.thoughts.length - 1];
+    return {
+      phase: 'searching',
+      statusText: latestThought,
+      activeStepLabel: latestThought,
+      activeStepDetail,
+    };
+  }
+
+  if (activity.queries.length > 0) {
+    const latestQuery = truncateNote(activity.queries[activity.queries.length - 1], 90);
+    return {
+      phase: 'searching',
+      statusText: `Searching: "${latestQuery}"`,
+      activeStepLabel: `Investigating query: "${latestQuery}"`,
+      activeStepDetail,
+    };
+  }
+
+  if (activity.urls.length > 0) {
+    const domain = extractDomain(activity.urls[activity.urls.length - 1]) || 'source';
+    return {
+      phase: 'searching',
+      statusText: `Reading ${domain}...`,
+      activeStepLabel: `Reading & extracting evidence from ${domain}...`,
+      activeStepDetail,
+    };
+  }
+
+  if (rawStatus === 'queued' || rawStatus === 'pending') {
+    return {
+      phase: 'planning',
+      statusText: 'Queued with AuroraAI Deep Research Agent...',
+      activeStepLabel: 'Waiting for background research slot to start...',
+      activeStepDetail,
+    };
+  }
+
+  if (discoveredSourcesCount > 0) {
+    const msg = `Analyzing ${discoveredSourcesCount} discovered source${discoveredSourcesCount === 1 ? '' : 's'} & cross-referencing...`;
+    return {
+      phase: 'searching',
+      statusText: msg,
+      activeStepLabel: msg,
+      activeStepDetail,
+    };
+  }
+
+  if (elapsedMs < 30_000) {
+    const msg = hasAttachments
+      ? 'Analyzing attached documents & formulating research plan...'
+      : 'Formulating autonomous multi-step research plan...';
+    return {
+      phase: 'planning',
+      statusText: msg,
+      activeStepLabel: msg,
+      activeStepDetail,
+    };
+  }
+
+  if (elapsedMs < 2 * 60_000) {
+    const msg = 'Running initial queries & gathering primary sources...';
+    return {
+      phase: 'searching',
+      statusText: msg,
+      activeStepLabel: msg,
+      activeStepDetail,
+    };
+  }
+
+  if (elapsedMs < 6 * 60_000) {
+    const msg = 'Cross-referencing sources & extracting quantitative evidence...';
+    return {
+      phase: 'searching',
+      statusText: msg,
+      activeStepLabel: msg,
+      activeStepDetail,
+    };
+  }
+
+  if (elapsedMs < 15 * 60_000) {
+    const msg = 'Conducting deep-dive multi-hop analysis across sources...';
+    return {
+      phase: 'searching',
+      statusText: msg,
+      activeStepLabel: msg,
+      activeStepDetail,
+    };
+  }
+
+  const msg = 'Synthesizing extended research findings (up to 45m window)...';
+  return {
+    phase: 'synthesizing',
+    statusText: msg,
+    activeStepLabel: msg,
+    activeStepDetail,
+  };
 }
 
 function extractUrlsFromMarkdown(markdown: string): Citation[] {
@@ -284,10 +598,14 @@ async function runNativeInteractionsResearch(opts: {
   query: string;
   academicFocus: boolean;
   attachments: Attachment[];
+  ingestedAttachments?: AttachmentIngestionResult;
+  ingestStep?: ResearchStep;
   settings: ApiSettings;
   useServerProxy: boolean;
   useServerTavilyProxy: boolean;
   startTime: number;
+  agentTimeoutMs?: number;
+  pollIntervalOverrideMs?: number;
   signal?: AbortSignal;
   onProgress: (progress: ResearchProgress) => void;
   onDraftChunk?: (markdownSoFar: string) => void;
@@ -296,28 +614,37 @@ async function runNativeInteractionsResearch(opts: {
     query,
     academicFocus,
     attachments,
+    ingestedAttachments,
+    ingestStep,
     settings,
     useServerProxy,
     useServerTavilyProxy,
     startTime,
+    agentTimeoutMs = DEEP_RESEARCH_AGENT_TIMEOUT_MS,
+    pollIntervalOverrideMs,
     signal,
     onProgress,
     onDraftChunk,
   } = opts;
 
-  const attachmentHint =
-    attachments.length > 0
+  const hasExtractedDocs = Boolean(
+    ingestedAttachments && ingestedAttachments.extractedCount > 0
+  );
+  const attachmentSection = ingestedAttachments?.promptContext
+    ? `\n\n${ingestedAttachments.promptContext}\n\nIMPORTANT: Directly use, quote, extract, and analyze the contents of the <attached_documents> above alongside your external research. Never claim attached files are inaccessible if their contents appear in <attached_documents>.`
+    : attachments.length > 0
       ? `\n\nUser attached context files: ${attachments.map((a) => a.name).join(', ')}.`
       : '';
 
   const enrichedPrompt = academicFocus
-    ? `${query}${attachmentHint}\n\nFocus deeply on peer-reviewed research, preprints, benchmarks, and authoritative academic sources (${ACADEMIC_DOMAINS.slice(0, 10).join(', ')}). Include concrete quantitative metrics, dates, comparisons, and full inline citations.`
-    : `${query}${attachmentHint}\n\nConduct an exhaustive multi-source investigation. Include concrete quantitative metrics, comparative figures, timeline milestones, and verified citations so the findings can be visualized with charts and tables.`;
+    ? `${query}${attachmentSection}\n\nFocus deeply on peer-reviewed research, preprints, benchmarks, and authoritative academic sources (${ACADEMIC_DOMAINS.slice(0, 10).join(', ')}). Include concrete quantitative metrics, dates, comparisons, and full inline citations.`
+    : `${query}${attachmentSection}\n\nConduct an exhaustive multi-source investigation. Include concrete quantitative metrics, comparative figures, timeline milestones, and verified citations so the findings can be visualized with charts and tables.`;
 
+  const baseSteps: ResearchStep[] = ingestStep ? [ingestStep] : [];
   const initStep: ResearchStep = {
     id: 'init',
     label: 'Launching AuroraAI Deep Research Agent',
-    detail: 'Submitting autonomous background research job',
+    detail: 'Submitting autonomous background research job (up to 45m window)',
     status: 'running',
   };
 
@@ -326,7 +653,7 @@ async function runNativeInteractionsResearch(opts: {
     phase: 'planning',
     elapsedMs: Date.now() - startTime,
     statusText: 'Starting AuroraAI Deep Research Agent...',
-    steps: [initStep],
+    steps: [...baseSteps, initStep],
     discoveredSources: [],
   });
 
@@ -388,6 +715,8 @@ async function runNativeInteractionsResearch(opts: {
       query,
       academicFocus,
       attachments,
+      ingestedAttachments,
+      ingestStep,
       settings,
       useServerProxy,
       useServerTavilyProxy,
@@ -422,6 +751,7 @@ async function runNativeInteractionsResearch(opts: {
         elapsedMs: Date.now() - startTime,
         statusText: 'Structuring report metrics, charts, and visual artifacts...',
         steps: [
+          ...baseSteps,
           initStep,
           {
             id: 'agent-done',
@@ -456,64 +786,160 @@ async function runNativeInteractionsResearch(opts: {
   const immediateDone = checkCompletion(created);
   if (immediateDone) return immediateDone;
 
-  // Poll up to ~8 minutes (12 * 5s = 60s, then 52 * 8s = 416s)
-  const maxPolls = 64;
-  for (let i = 0; i < maxPolls; i++) {
-    await sleep(i < 12 ? 5000 : 8000, signal);
+  // Poll with wall-clock deadline (default 45 minutes) and transient retry tolerance
+  const pollStart = Date.now();
+  const deadline = pollStart + agentTimeoutMs;
+  let pollIndex = 0;
+  let transientErrors = 0;
+  let lastDraftText = '';
 
-    const pollRes = useServerProxy
-      ? await fetch('/api/proxy', {
-          method: 'POST',
-          credentials: 'same-origin',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            action: 'interactions-get',
-            interactionId: created.id,
-          }),
-          signal,
-        })
-      : await fetch(
-          `${GEMINI_API_BASE}/interactions/${encodeURIComponent(created.id)}`,
-          {
-            headers: { 'x-goog-api-key': settings.geminiKey },
+  const isTransientStatus = (status: number) =>
+    status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+
+  while (Date.now() < deadline) {
+    const configuredDelay =
+      pollIntervalOverrideMs !== undefined
+        ? pollIntervalOverrideMs
+        : resolveInteractionPollDelayMs(pollIndex);
+    const remainingMs = deadline - Date.now();
+    if (remainingMs <= 0) break;
+    const delayMs = Math.min(configuredDelay, remainingMs);
+    if (delayMs > 0) {
+      await sleep(delayMs, signal);
+    }
+    pollIndex += 1;
+
+    let interaction: InteractionResource;
+    try {
+      const pollRes = useServerProxy
+        ? await fetch('/api/proxy', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'interactions-get',
+              interactionId: created.id,
+            }),
             signal,
-          }
-        );
+          })
+        : await fetch(
+            `${GEMINI_API_BASE}/interactions/${encodeURIComponent(created.id)}`,
+            {
+              headers: { 'x-goog-api-key': settings.geminiKey },
+              signal,
+            }
+          );
 
-    if (useServerProxy && pollRes.status === 401) {
-      throw new AuthExpiredError();
+      if (useServerProxy && pollRes.status === 401) {
+        throw new AuthExpiredError();
+      }
+
+      if (!pollRes.ok) {
+        const errText = await pollRes.text().catch(() => pollRes.statusText);
+        if (isTransientStatus(pollRes.status) && transientErrors < MAX_CONSECUTIVE_TRANSIENT_POLL_ERRORS) {
+          transientErrors += 1;
+          onProgress({
+            engine: 'interactions',
+            phase: 'searching',
+            elapsedMs: Date.now() - startTime,
+            statusText: `Temporary polling issue (HTTP ${pollRes.status}); retrying (${transientErrors}/${MAX_CONSECUTIVE_TRANSIENT_POLL_ERRORS})...`,
+            steps: [
+              ...baseSteps,
+              initStep,
+              {
+                id: 'active-poll',
+                label: `Reconnecting to AuroraAI Deep Research Agent (attempt ${transientErrors})...`,
+                detail: `Elapsed ${formatElapsedDuration(Date.now() - startTime)} / 45m`,
+                status: 'warning',
+              },
+            ],
+            discoveredSources,
+          });
+          continue;
+        }
+        throw new Error(`Interactions poll ${pollRes.status}: ${errText}`);
+      }
+
+      interaction = (await pollRes.json()) as InteractionResource;
+      transientErrors = 0;
+    } catch (err) {
+      if (
+        err instanceof AuthExpiredError ||
+        (err instanceof DOMException && err.name === 'AbortError')
+      ) {
+        throw err;
+      }
+      if (err instanceof TypeError && transientErrors < MAX_CONSECUTIVE_TRANSIENT_POLL_ERRORS) {
+        transientErrors += 1;
+        onProgress({
+          engine: 'interactions',
+          phase: 'searching',
+          elapsedMs: Date.now() - startTime,
+          statusText: `Network hiccup while polling; retrying (${transientErrors}/${MAX_CONSECUTIVE_TRANSIENT_POLL_ERRORS})...`,
+          steps: [
+            ...baseSteps,
+            initStep,
+            {
+              id: 'active-poll',
+              label: `Reconnecting to AuroraAI Deep Research Agent (attempt ${transientErrors})...`,
+              detail: `Elapsed ${formatElapsedDuration(Date.now() - startTime)} / 45m`,
+              status: 'warning',
+            },
+          ],
+          discoveredSources,
+        });
+        continue;
+      }
+      throw err;
     }
 
-    if (!pollRes.ok) {
-      const errText = await pollRes.text().catch(() => pollRes.statusText);
-      throw new Error(`Interactions poll ${pollRes.status}: ${errText}`);
-    }
-
-    const interaction = (await pollRes.json()) as InteractionResource;
     const completed = checkCompletion(interaction);
     if (completed) return completed;
 
-    const thoughtNotes = extractInteractionThoughts(interaction);
-    const thoughtSteps: ResearchStep[] = thoughtNotes.map((note, idx) => ({
+    const activity = extractInteractionActivity(interaction);
+    if (activity.draftText && activity.draftText !== lastDraftText) {
+      lastDraftText = activity.draftText;
+      onDraftChunk?.(activity.draftText);
+    }
+
+    const elapsedMs = Date.now() - startTime;
+    const progressMeta = buildInteractionProgressStatus({
+      resource: interaction,
+      activity,
+      discoveredSourcesCount: discoveredSources.length,
+      elapsedMs,
+      hasAttachments: hasExtractedDocs || attachments.length > 0,
+    });
+
+    const thoughtSteps: ResearchStep[] = activity.thoughts.map((note, idx) => ({
       id: `thought-${idx}`,
       label: note,
       status: 'done',
     }));
 
+    const querySteps: ResearchStep[] =
+      thoughtSteps.length === 0
+        ? activity.queries.slice(-3).map((q, idx) => ({
+            id: `query-${idx}`,
+            label: `Query: ${truncateNote(q, 90)}`,
+            status: 'done',
+          }))
+        : [];
+
     onProgress({
       engine: 'interactions',
-      phase: 'searching',
-      elapsedMs: Date.now() - startTime,
-      statusText:
-        discoveredSources.length > 0
-          ? `Deep Research agent investigating (${discoveredSources.length} sources found)...`
-          : 'AuroraAI Deep Research agent browsing & reading sources (typically 2–6 min)...',
+      phase: progressMeta.phase,
+      elapsedMs,
+      statusText: progressMeta.statusText,
       steps: [
+        ...baseSteps,
         initStep,
         ...thoughtSteps,
+        ...querySteps,
         {
           id: 'active-poll',
-          label: 'Autonomous multi-step web research in progress...',
+          label: progressMeta.activeStepLabel,
+          detail: progressMeta.activeStepDetail,
           status: 'running',
         },
       ],
@@ -522,7 +948,7 @@ async function runNativeInteractionsResearch(opts: {
   }
 
   throw new Error(
-    'AuroraAI Deep Research Agent timed out after 8 minutes. Try the Fast Parallel engine in the composer for ~45s research with live sources.'
+    'AuroraAI Deep Research Agent timed out after 45 minutes. Try the Fast Parallel engine in the composer for ~45s research with live sources.'
   );
 }
 
@@ -535,6 +961,8 @@ async function runHydrogenResearchPipeline(opts: {
   query: string;
   academicFocus: boolean;
   attachments: Attachment[];
+  ingestedAttachments?: AttachmentIngestionResult;
+  ingestStep?: ResearchStep;
   settings: ApiSettings;
   useServerProxy: boolean;
   useServerTavilyProxy: boolean;
@@ -548,6 +976,8 @@ async function runHydrogenResearchPipeline(opts: {
     query,
     academicFocus,
     attachments,
+    ingestedAttachments,
+    ingestStep,
     settings,
     useServerProxy,
     useServerTavilyProxy,
@@ -559,6 +989,9 @@ async function runHydrogenResearchPipeline(opts: {
   } = opts;
 
   const steps: ResearchStep[] = [];
+  if (ingestStep) {
+    steps.push(ingestStep);
+  }
   if (fallbackReason) {
     steps.push({
       id: 'switch',
@@ -584,6 +1017,7 @@ async function runHydrogenResearchPipeline(opts: {
     discoveredSources: [],
   });
 
+  const plannerDocContext = ingestedAttachments?.plannerContext || '';
   const planRes = await generateGeminiContent({
     apiKey: settings.geminiKey,
     useServerProxy,
@@ -591,7 +1025,7 @@ async function runHydrogenResearchPipeline(opts: {
     thinkingLevel: 'low',
     responseMimeType: 'application/json',
     signal,
-    prompt: `Break down this research request into 4 focused, complementary search sub-questions (covering core landscape, quantitative benchmarks/numbers, recent 2025-2026 developments, and challenges/comparisons).\nReturn JSON: {"subQuestions": ["..."]}\n\nRequest: ${query}`,
+    prompt: `Break down this research request into 4 focused, complementary search sub-questions (covering core landscape, quantitative benchmarks/numbers, recent 2025-2026 developments, and challenges/comparisons).\nReturn JSON: {"subQuestions": ["..."]}\n\nRequest: ${query}${plannerDocContext}`,
   });
 
   const planJson = safeParseJson<{ subQuestions?: string[] }>(planRes.text);
@@ -719,8 +1153,9 @@ async function runHydrogenResearchPipeline(opts: {
     discoveredSources: [...discoveredSources],
   });
 
-  const attachmentContext =
-    attachments.length > 0
+  const attachmentContext = ingestedAttachments?.promptContext
+    ? `\n\n${ingestedAttachments.promptContext}\n\nIMPORTANT: Directly use, quote, extract, and analyze the contents of <attached_documents> above as requested by the user. Never claim attached files are inaccessible if their contents appear in <attached_documents>.`
+    : attachments.length > 0
       ? `\nAttached user files: ${attachments.map((a) => `${a.name} (${a.mimeType})`).join(', ')}.`
       : '';
 
@@ -951,26 +1386,45 @@ ${markdown.slice(0, 32000)}`;
   }
 }
 
-export async function runDeepResearch(opts: {
+export interface ResearchSynthesisResult {
+  markdown: string;
+  citations: Citation[];
+  engineLabel: string;
+  engineKey: ResearchProgress['engine'];
+  ingestedAttachments?: AttachmentIngestionResult;
+  startTime: number;
+}
+
+export async function runResearchSynthesis(opts: {
   query: string;
   academicFocus: boolean;
   attachments: Attachment[];
   settings: ApiSettings;
   engine?: DeepResearchEngine;
+  customSystemPrompt?: string;
+  memories?: MemoryItem[];
+  spaceFiles?: SpaceFileContextItem[];
   useServerProxy?: boolean;
   useServerTavilyProxy?: boolean;
+  agentTimeoutMs?: number;
+  pollIntervalOverrideMs?: number;
   signal?: AbortSignal;
   onProgress: (progress: ResearchProgress) => void;
   onDraftChunk?: (markdownSoFar: string) => void;
-}): Promise<ResearchReportData> {
+}): Promise<ResearchSynthesisResult> {
   const {
     query,
     academicFocus,
     attachments,
     settings,
     engine = settings.deepResearchEngine || 'hydrogen-fast',
+    customSystemPrompt,
+    memories,
+    spaceFiles,
     useServerProxy = false,
     useServerTavilyProxy = false,
+    agentTimeoutMs,
+    pollIntervalOverrideMs,
     signal,
     onProgress,
     onDraftChunk,
@@ -981,12 +1435,87 @@ export async function runDeepResearch(opts: {
     academicFocus && (Boolean(settings.tavilyKey.trim()) || useServerTavilyProxy);
 
   const useHydrogenPipeline = engine === 'hydrogen-fast' || preferTavilyAcademic;
+  const engineKey: ResearchProgress['engine'] = useHydrogenPipeline
+    ? 'hydrogen-pipeline'
+    : 'interactions';
+
+  let ingestedAttachments: AttachmentIngestionResult | undefined;
+  let ingestStep: ResearchStep | undefined;
+
+  if (attachments.length > 0) {
+    ingestStep = {
+      id: 'ingest-files',
+      label: `Reading ${attachments.length} attached file${attachments.length === 1 ? '' : 's'}`,
+      detail: attachments.map((a) => a.name).join(', '),
+      status: 'running',
+    };
+
+    onProgress({
+      engine: engineKey,
+      phase: 'planning',
+      elapsedMs: Date.now() - startTime,
+      statusText: `Reading ${attachments.length} attached file${attachments.length === 1 ? '' : 's'} before research...`,
+      steps: [ingestStep],
+      discoveredSources: [],
+    });
+
+    ingestedAttachments = await internalMcpRegistry.callTool<
+      { attachments: Attachment[] },
+      AttachmentIngestionResult
+    >(
+      'extract_attachments',
+      { attachments },
+      {
+        settings,
+        useServerProxy,
+        signal,
+        onStatus: (detail) => {
+          if (!ingestStep) return;
+          ingestStep.detail = detail;
+          onProgress({
+            engine: engineKey,
+            phase: 'planning',
+            elapsedMs: Date.now() - startTime,
+            statusText: detail,
+            steps: [{ ...ingestStep }],
+            discoveredSources: [],
+          });
+        },
+      }
+    );
+
+    ingestStep = {
+      id: 'ingest-files',
+      label:
+        ingestedAttachments.extractedCount > 0
+          ? `Ingested ${ingestedAttachments.extractedCount}/${attachments.length} attached file${attachments.length === 1 ? '' : 's'}`
+          : 'Attached files could not be extracted',
+      detail: ingestedAttachments.summaryDetail || undefined,
+      status: ingestedAttachments.failedCount > 0 ? 'warning' : 'done',
+    };
+  }
+
+  const hasSpaceOrMemory = Boolean(
+    customSystemPrompt?.trim() ||
+      (memories && memories.some((m) => m.enabled && m.text.trim())) ||
+      (spaceFiles && spaceFiles.some((f) => f.textContent?.trim()))
+  );
+  const contextQuery = hasSpaceOrMemory
+    ? `${query}\n\n${composeSystemInstruction({
+        baseInstruction: '',
+        customSystemPrompt,
+        memories,
+        spaceFiles,
+      })}`
+    : query;
 
   const researchResult = useHydrogenPipeline
     ? await runHydrogenResearchPipeline({
-        query,
+        query: contextQuery,
         academicFocus,
         attachments,
+        ingestedAttachments,
+        ingestStep,
         settings,
         useServerProxy,
         useServerTavilyProxy,
@@ -996,32 +1525,63 @@ export async function runDeepResearch(opts: {
         onDraftChunk,
       })
     : await runNativeInteractionsResearch({
-        query,
+        query: contextQuery,
         academicFocus,
         attachments,
+        ingestedAttachments,
+        ingestStep,
         settings,
         useServerProxy,
         useServerTavilyProxy,
         startTime,
+        agentTimeoutMs,
+        pollIntervalOverrideMs,
         signal,
         onProgress,
         onDraftChunk,
       });
 
+  return {
+    ...researchResult,
+    engineKey,
+    ingestedAttachments,
+    startTime,
+  };
+}
+
+export async function runDeepResearch(opts: {
+  query: string;
+  academicFocus: boolean;
+  attachments: Attachment[];
+  settings: ApiSettings;
+  engine?: DeepResearchEngine;
+  customSystemPrompt?: string;
+  memories?: MemoryItem[];
+  spaceFiles?: SpaceFileContextItem[];
+  useServerProxy?: boolean;
+  useServerTavilyProxy?: boolean;
+  agentTimeoutMs?: number;
+  pollIntervalOverrideMs?: number;
+  signal?: AbortSignal;
+  onProgress: (progress: ResearchProgress) => void;
+  onDraftChunk?: (markdownSoFar: string) => void;
+}): Promise<ResearchReportData> {
+  const researchResult = await runResearchSynthesis(opts);
+
   const reportData = await structureReportData({
-    query,
+    query: opts.query,
     markdown: researchResult.markdown,
     citations: researchResult.citations,
     engineLabel: researchResult.engineLabel,
-    settings,
-    useServerProxy,
-    signal,
+    settings: opts.settings,
+    useServerProxy: Boolean(opts.useServerProxy),
+    signal: opts.signal,
   });
 
-  onProgress({
-    engine: useHydrogenPipeline ? 'hydrogen-pipeline' : 'interactions',
+  opts.onProgress({
+    engine: researchResult.engineKey,
     phase: 'done',
-    elapsedMs: Date.now() - startTime,
+    elapsedMs: Date.now() - researchResult.startTime,
     statusText: 'Deep Research complete — ready to view or export.',
     steps: [
       { id: 'done-search', label: `Analyzed ${reportData.sources.length} sources`, status: 'done' },

@@ -72,6 +72,8 @@ export const VALID_CHAT_MODES: ChatMode[] = [
   'chat',
   'academic',
   'deep-research',
+  'custom-research',
+  'interactive-present',
   'image',
 ];
 
@@ -346,14 +348,46 @@ export function saveConversations(conversations: Conversation[]): void {
       .map(sanitizeConversationForStorage);
     localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(sanitized));
   } catch {
-    // If quota is tight, try trimming older conversations
+    // If quota is tight, strip heavy HTML bodies from older custom artifacts and trim count
     try {
       const trimmed = conversations
-        .slice(0, 10)
-        .map(sanitizeConversationForStorage);
+        .slice(0, 15)
+        .map((conv, idx) => {
+          const clean = sanitizeConversationForStorage(conv);
+          if (idx < 3) return clean;
+          return {
+            ...clean,
+            messages: clean.messages.map((m) =>
+              m.customArtifact
+                ? {
+                    ...m,
+                    customArtifact: {
+                      ...m.customArtifact,
+                      html: '',
+                    },
+                  }
+                : m
+            ),
+          };
+        });
       localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(trimmed));
     } catch {
-      // Ignore if still unable to persist
+      try {
+        const minimal = conversations
+          .slice(0, 10)
+          .map(sanitizeConversationForStorage)
+          .map((conv) => ({
+            ...conv,
+            messages: conv.messages.map((m) =>
+              m.customArtifact
+                ? { ...m, customArtifact: { ...m.customArtifact, html: '' } }
+                : m
+            ),
+          }));
+        localStorage.setItem(CONVERSATIONS_KEY, JSON.stringify(minimal));
+      } catch {
+        // Ignore if still unable to persist
+      }
     }
   }
 }
@@ -429,6 +463,8 @@ const MODE_LABELS: Record<ChatMode, string> = {
   chat: 'Chat',
   academic: 'Academic Search',
   'deep-research': 'Deep Research',
+  'custom-research': 'CustomResearch',
+  'interactive-present': 'InteractivePresent',
   image: 'Image Generation',
 };
 
