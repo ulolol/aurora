@@ -1,6 +1,6 @@
 import { ApiSettings, ChatMode } from '../../types/aurora';
 import { AuthExpiredError } from '../auth';
-import { generateGeminiContent } from '../gemini';
+import { streamGeminiText } from '../gemini';
 import {
   HtmlArtifactAudit,
   InteractiveBlueprint,
@@ -153,6 +153,57 @@ export function extractHtmlFromModelOutput(raw: string): {
   return { html: '', summaryMarkdown: trimmed };
 }
 
+const TAIL_CONTINUATION_CONTEXT_CHARS = 4_500;
+
+function stripFences(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^```(?:html|htm)?\s*/i, '')
+    .replace(/\s*```$/i, '');
+}
+
+function stitchHtmlTailContinuation(prefix: string, rawContinuation: string): string {
+  const clean = stripFences(rawContinuation);
+  if (!clean) return prefix;
+
+  // Deduplicate any accidental overlap between the tail of prefix and start of continuation
+  const maxOverlap = Math.min(400, prefix.length, clean.length);
+  for (let len = maxOverlap; len >= 16; len--) {
+    if (prefix.slice(-len) === clean.slice(0, len)) {
+      return prefix + clean.slice(len);
+    }
+  }
+  return `${prefix}\n${clean}`;
+}
+
+function isTailTruncatedOnly(html: string, criticalIssues: string[]): boolean {
+  const lower = html.toLowerCase();
+  const hasGoodOpening =
+    (lower.includes('<!doctype html') || /<html\b/i.test(html)) &&
+    /<head\b/i.test(html) &&
+    /<style\b/i.test(html) &&
+    /<body\b/i.test(html);
+  if (!hasGoodOpening) return false;
+
+  const hasNonTailIssue = criticalIssues.some(
+    (issue) =>
+      issue.includes('external CDN') ||
+      issue.includes('javascript:') ||
+      issue.includes('Missing <!doctype html>') ||
+      issue.includes('Missing <head>') ||
+      issue.includes('Missing inline <style>')
+  );
+  if (hasNonTailIssue) return false;
+
+  const missingClose = !/<\/body>/i.test(html) || !/<\/html>/i.test(html);
+  const openScripts = (html.match(/<script\b[^>]*>/gi) || []).length;
+  const closeScripts = (html.match(/<\/script>/gi) || []).length;
+  const openStyles = (html.match(/<style\b[^>]*>/gi) || []).length;
+  const closeStyles = (html.match(/<\/style>/gi) || []).length;
+
+  return missingClose || openScripts > closeScripts || openStyles > closeStyles;
+}
+
 export async function auditAndRepairHtmlArtifact(opts: {
   html: string;
   kind: 'interactive-present' | 'custom-research';
@@ -172,18 +223,48 @@ export async function auditAndRepairHtmlArtifact(opts: {
   }
 
   try {
-    const repairRes = await generateGeminiContent({
-      apiKey: settings.geminiKey,
-      useServerProxy,
-      model: settings.model,
-      thinkingLevel: 'low',
-      disableTools: true,
-      signal,
-      prompt: `Repair the standalone HTML5 document below so it passes every structural and self-contained check. Preserve ALL content, data, styling, and interactive JavaScript; do NOT truncate or replace content with placeholders.\n\nCritical issues found:\n${initialAudit.criticalIssues.map((i) => `- ${i}`).join('\n')}\n\nRepair instructions:\n${initialAudit.repairHints.map((h) => `- ${h}`).join('\n')}\n\nReturn ONLY the complete repaired HTML document starting with <!doctype html> and ending with </html>.\n\nBROKEN HTML:\n${html.slice(0, 90_000)}`,
-    });
+    let candidate = '';
 
-    const extracted = extractHtmlFromModelOutput(repairRes.text);
-    const candidate = extracted.html || repairRes.text.trim();
+    if (isTailTruncatedOnly(html, initialAudit.criticalIssues)) {
+      const tailSnippet = html.slice(-TAIL_CONTINUATION_CONTEXT_CHARS);
+      const continuationRaw = await streamGeminiText({
+        apiKey: settings.geminiKey,
+        useServerProxy,
+        model: settings.model,
+        thinkingLevel: 'low',
+        signal,
+        prompt: `The standalone HTML5 document below was cut off right at the end. Continue seamlessly from the EXACT cutoff point—do NOT repeat earlier sections or output markdown fences.
+
+Finish any remaining open elements, add a compact inline \`<script>\` implementing the interactive controls${kind === 'interactive-present' ? ' (slide/section navigation, keyboard arrows/Space, overview/notes toggles)' : ' (filters, tabs, tooltips, search)'}, and close cleanly with \`</body></html>\`.
+
+EXACT END OF CURRENT HTML:
+${tailSnippet}`,
+      });
+      candidate = stitchHtmlTailContinuation(html, continuationRaw);
+    } else {
+      const repairText = await streamGeminiText({
+        apiKey: settings.geminiKey,
+        useServerProxy,
+        model: settings.model,
+        thinkingLevel: 'low',
+        signal,
+        prompt: `Repair the standalone HTML5 document below so it passes every structural and self-contained check. Preserve ALL content, data, styling, and interactive JavaScript; do NOT truncate or replace content with placeholders.
+
+Critical issues found:
+${initialAudit.criticalIssues.map((i) => `- ${i}`).join('\n')}
+
+Repair instructions:
+${initialAudit.repairHints.map((h) => `- ${h}`).join('\n')}
+
+Return ONLY the complete repaired HTML document starting with <!doctype html> and ending with </html>.
+
+BROKEN HTML:
+${html.slice(0, 48_000)}`,
+      });
+      const extracted = extractHtmlFromModelOutput(repairText);
+      candidate = extracted.html || stripFences(repairText);
+    }
+
     if (!candidate) {
       return { html, audit: initialAudit, repaired: false };
     }

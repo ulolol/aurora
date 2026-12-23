@@ -254,7 +254,7 @@ ${researchResult.markdown.slice(0, 3500)}`,
     apiKey: settings.geminiKey,
     useServerProxy,
     model: settings.model,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'low',
     systemInstruction,
     signal,
     prompt: `Build a complete, self-contained, interactive HTML5 report uniquely shaped around this user request:
@@ -276,6 +276,7 @@ ${sourcesList || 'Cite references from the verified research findings above.'}${
 
 OUTPUT CONTRACT:
 - Return ONLY a complete standalone HTML5 file starting with \`<!doctype html>\` and ending with \`</html>\`.
+- Keep CSS, inline SVGs, and vanilla JS clean, tight, and efficient (~15–30 KB total) so the entire document—including all interactive scripts and closing \`</body></html>\`—completes cleanly without verbosity.
 - Embed all CSS inside \`<style>\` (using the provided \`:root\` tokens) and all interactivity in inline vanilla \`<script>\`. ZERO external JS CDN \`<script src>\` tags.
 - Use ONLY verified facts, numbers, quotes, and URLs from the research findings and attached documents above — never invent numbers or URLs.
 - Include working client-side interactivity suited to the format (e.g., instant search/filters, tabs, expandable Q&A/flashcards, sortable tables, interactive SVG charts with hover tooltips, clickable citation links, Print button).

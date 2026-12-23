@@ -270,7 +270,7 @@ User request: ${query}${ingestedAttachments?.plannerContext || ''}`,
     apiKey: settings.geminiKey,
     useServerProxy,
     model: settings.model,
-    thinkingLevel: 'medium',
+    thinkingLevel: 'low',
     systemInstruction,
     signal,
     prompt: `Create a complete, polished, self-contained HTML5 ${formatLabel} for this request:
@@ -287,6 +287,7 @@ Presentation plan:
 
 OUTPUT CONTRACT:
 - Return ONLY a single complete HTML5 document starting with \`<!doctype html>\` and ending with \`</html>\` (no markdown commentary outside it).
+- Keep CSS, inline SVGs, and vanilla JS clean, tight, and efficient (~15–30 KB total) so the entire document—including all interactive scripts and closing \`</body></html>\`—completes cleanly without verbosity.
 - All CSS must be inline inside \`<style>\` using the provided \`:root\` CSS custom property tokens.
 - All JavaScript must be inline inside \`<script>\` using vanilla JS (ZERO external CDN \`<script src>\` tags).
 - Include crisp inline SVG diagrams/charts/icons where helpful, working interactive controls, keyboard navigation, responsive mobile styles, \`prefers-reduced-motion\`, and \`@media print\`.`,

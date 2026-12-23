@@ -149,27 +149,30 @@ describe('Internal MCP + Skills system', () => {
     expect(bad.criticalIssues.some((i) => i.includes('doctype'))).toBe(true);
   });
 
-  it('extracts standalone HTML and runs 1-shot repair via internal artifact_validator MCP', async () => {
+  it('extracts standalone HTML and runs streaming 1-shot repair via internal artifact_validator MCP', async () => {
     const fenced = extractHtmlFromModelOutput(
       'Here is your deck:\n```html\n' + VALID_SAMPLE_HTML + '\n```'
     );
     expect(fenced.html).toContain('<!doctype html>');
     expect(fenced.summaryMarkdown).toContain('Here is your deck:');
 
-    const fetchMock = vi.fn(async () =>
-      new Response(
-        JSON.stringify({
-          candidates: [
-            {
-              content: {
-                parts: [{ text: VALID_SAMPLE_HTML }],
-              },
-            },
-          ],
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toContain(':streamGenerateContent');
+      const sse =
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: VALID_SAMPLE_HTML }] } }],
+        })}\n\n` + 'data: [DONE]\n\n';
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(sse));
+            controller.close();
+          },
         }),
-        { status: 200 }
-      )
-    );
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      );
+    });
     vi.stubGlobal('fetch', fetchMock);
 
     const repaired = await auditAndRepairHtmlArtifact({
@@ -183,5 +186,69 @@ describe('Internal MCP + Skills system', () => {
     expect(repaired.repaired).toBe(true);
     expect(repaired.audit.passed).toBe(true);
     expect(repaired.html).toContain('</html>');
+  });
+
+  it('uses compact tail-continuation stitching on truncated HTML without re-sending the entire document', async () => {
+    const filler = '<p>Slide analytical content block for benchmark evaluation.</p>\n'.repeat(400);
+    const truncated = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Truncated Deck</title>
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    @media (prefers-reduced-motion: reduce) { * { transition: none; } }
+    @media print { .nav { display: none; } }
+  </style>
+</head>
+<body>
+  <section class="slide"><h1>Prefix Marker Alpha</h1>
+  ${filler}
+  <div class="tail-overlap">Last visible block</div>`;
+
+    expect(truncated.length).toBeGreaterThan(20_000);
+
+    const encoder = new TextEncoder();
+    let capturedPrompt = '';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toContain(':streamGenerateContent');
+      capturedPrompt = String(init?.body || '');
+      const continuation =
+        '<div class="tail-overlap">Last visible block</div>\n</section>\n<script>document.addEventListener("keydown", function(e){ if (e.key === "ArrowRight") {} });</script>\n</body>\n</html>';
+      const sse =
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: continuation }] } }],
+        })}\n\n` + 'data: [DONE]\n\n';
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(sse));
+            controller.close();
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'text/event-stream' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await auditAndRepairHtmlArtifact({
+      html: truncated,
+      kind: 'interactive-present',
+      settings: { ...DEFAULT_SETTINGS, geminiKey: 'test-key' },
+      useServerProxy: false,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    // Prompt only includes the tail snippet, NOT the 25 KB prefix
+    expect(capturedPrompt).not.toContain('Prefix Marker Alpha');
+    expect(capturedPrompt).toContain('Last visible block');
+    expect(result.repaired).toBe(true);
+    expect(result.audit.passed).toBe(true);
+    expect(result.html).toContain('Prefix Marker Alpha');
+    expect(result.html).toContain('</body>');
+    expect(result.html).toContain('</html>');
+    // Overlap was deduplicated cleanly
+    expect(result.html.match(/Last visible block/g)?.length).toBe(1);
   });
 });
