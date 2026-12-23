@@ -77,10 +77,18 @@ export const ArtifactStudioModal: React.FC<ArtifactStudioModalProps> = ({
   };
 
   return (
-    <div className="modal-overlay" role="dialog" aria-modal="true" aria-label="Aurora Artifact Studio">
+    <div
+      className="modal-overlay studio-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Aurora Artifact Studio"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
       <div className="studio-modal">
         <div className="studio-toolbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div className="studio-toolbar-left">
             <div className="mode-pills">
               <button
                 type="button"
@@ -122,7 +130,7 @@ export const ArtifactStudioModal: React.FC<ArtifactStudioModalProps> = ({
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div className="studio-toolbar-right">
             <button type="button" className="btn-ghost" onClick={handleDownloadHtml}>
               <Download size={14} />
               <span>Download .html</span>

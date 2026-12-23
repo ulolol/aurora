@@ -402,7 +402,8 @@ export function buildSlideDeckHtml(
     /* Floating Presentation HUD */
     .hud-bar {
       position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 30;
-      display: flex; align-items: center; gap: 10px; padding: 7px 14px;
+      display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+      max-width: calc(100vw - 16px); gap: 8px; padding: 7px 12px;
       border-radius: 999px; background: var(--surface-elev); border: 1px solid var(--border);
       backdrop-filter: blur(18px); box-shadow: 0 12px 34px rgba(0,0,0,0.42);
     }
