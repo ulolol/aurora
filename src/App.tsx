@@ -7,10 +7,13 @@ import {
   ChatMessage,
   ChatMode,
   Conversation,
+  CustomHtmlArtifact,
+  CustomResearchStyle,
   DeepResearchEngine,
   GeneratedImageAsset,
   ImageAspectRatio,
   ImageModelId,
+  InteractivePresentStyle,
   MemoryItem,
   ReportFormat,
   ReportFormatChoice,
@@ -53,6 +56,8 @@ import {
   streamGeminiChat,
 } from './lib/gemini';
 import { runDeepResearch } from './lib/deepResearch';
+import { runInteractivePresent } from './lib/interactivePresent';
+import { runCustomResearch } from './lib/customResearch';
 import { generateGeminiImage, ReferenceImageInput } from './lib/imageGen';
 import { extractImageDirectives } from './lib/replySegments';
 import {
@@ -78,6 +83,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { SpacesModal } from './components/SpacesModal';
 import { CommandPaletteModal } from './components/CommandPaletteModal';
 import { ArtifactStudioModal } from './components/ArtifactStudioModal';
+import { CustomArtifactModal } from './components/CustomArtifactModal';
 import { LightboxItem, VisualLightboxModal } from './components/VisualLightboxModal';
 import { CodePreviewItem, CodePreviewModal } from './components/CodePreviewModal';
 import { PinGate } from './components/PinGate';
@@ -117,6 +123,12 @@ export function App() {
   const [reportFormatChoice, setReportFormatChoice] = useState<ReportFormatChoice>(
     settings.defaultReportFormat
   );
+  const [interactivePresentStyle, setInteractivePresentStyle] =
+    useState<InteractivePresentStyle>('auto');
+  const [interactivePresentQuizzes, setInteractivePresentQuizzes] =
+    useState<boolean>(false);
+  const [customResearchStyle, setCustomResearchStyle] =
+    useState<CustomResearchStyle>('auto');
   const [imageModel, setImageModel] = useState<ImageModelId>(
     settings.imageModel || 'gemini-3.1-flash-image-preview'
   );
@@ -135,6 +147,8 @@ export function App() {
 
   const [studioReport, setStudioReport] = useState<ResearchReportData | null>(null);
   const [studioFormat, setStudioFormat] = useState<ReportFormat>('slides');
+  const [activeCustomArtifact, setActiveCustomArtifact] =
+    useState<CustomHtmlArtifact | null>(null);
   const [lightboxItem, setLightboxItem] = useState<LightboxItem | null>(null);
   const [codePreviewItem, setCodePreviewItem] = useState<CodePreviewItem | null>(null);
 
@@ -267,6 +281,7 @@ export function App() {
           settingsOpen ||
           spacesOpen ||
           Boolean(studioReport) ||
+          Boolean(activeCustomArtifact) ||
           Boolean(lightboxItem) ||
           Boolean(codePreviewItem);
         if (anyModalOpen) return;
@@ -296,6 +311,7 @@ export function App() {
     settingsOpen,
     spacesOpen,
     studioReport,
+    activeCustomArtifact,
   ]);
 
   useEffect(() => {
@@ -588,6 +604,7 @@ export function App() {
     await lockSession();
     setSettingsOpen(false);
     setStudioReport(null);
+    setActiveCustomArtifact(null);
     setAuthState({
       status: 'locked',
       serverKeys: { gemini: false, tavily: false },
@@ -891,9 +908,13 @@ export function App() {
       statusText:
         mode === 'deep-research'
           ? 'Initializing Deep Research...'
-          : mode === 'image'
-            ? 'Generating image with Aurora...'
-            : 'Connecting to AuroraAI...',
+          : mode === 'custom-research'
+            ? 'Initializing CustomResearch...'
+            : mode === 'interactive-present'
+              ? 'Initializing InteractivePresent...'
+              : mode === 'image'
+                ? 'Generating image with Aurora...'
+                : 'Connecting to AuroraAI...',
       createdAt: now + 1,
       mode,
       preferredFormat: reportFormatChoice,
@@ -1069,12 +1090,21 @@ export function App() {
           ],
         }));
       } else if (mode === 'deep-research') {
+        const activeSpaceFiles = resolvedSpace
+          ? await getSpaceFiles(resolvedSpace.id)
+          : [];
+        const activeMemories =
+          settings.memoryEnabled !== false ? memories : undefined;
+
         const reportData = await runDeepResearch({
           query: promptText,
           academicFocus: academicDeepResearch,
           attachments: promptAttachments,
           settings,
           engine: deepResearchEngine,
+          customSystemPrompt: resolvedSpace?.customInstructions,
+          memories: activeMemories,
+          spaceFiles: activeSpaceFiles,
           useServerProxy: useServerGeminiProxy,
           useServerTavilyProxy,
           signal: controller.signal,
@@ -1121,6 +1151,90 @@ export function App() {
           setStudioReport(reportData);
           setStudioFormat(reportFormatChoice);
         }
+      } else if (mode === 'interactive-present') {
+        const activeSpaceFiles = resolvedSpace
+          ? await getSpaceFiles(resolvedSpace.id)
+          : [];
+        const activeMemories =
+          settings.memoryEnabled !== false ? memories : undefined;
+
+        const result = await runInteractivePresent({
+          query: promptText,
+          attachments: promptAttachments,
+          settings,
+          presentationStyle: interactivePresentStyle,
+          includeQuizzes: interactivePresentQuizzes,
+          customSystemPrompt: resolvedSpace?.customInstructions,
+          memories: activeMemories,
+          spaceFiles: activeSpaceFiles,
+          useServerProxy: useServerGeminiProxy,
+          signal: controller.signal,
+          onProgress: (progress) => {
+            updateAssistantMessage(convId, botMsgId, (m) => ({
+              ...m,
+              researchProgress: progress,
+              citations: progress.discoveredSources,
+            }));
+          },
+        });
+
+        updateAssistantMessage(convId, botMsgId, (m) => ({
+          ...m,
+          isStreaming: false,
+          statusText: undefined,
+          content: result.summaryMarkdown,
+          citations: result.citations,
+          customArtifact: result.artifact,
+        }));
+
+        fireAutoTitle(result.artifact.title || result.summaryMarkdown);
+        setActiveCustomArtifact(result.artifact);
+      } else if (mode === 'custom-research') {
+        const activeSpaceFiles = resolvedSpace
+          ? await getSpaceFiles(resolvedSpace.id)
+          : [];
+        const activeMemories =
+          settings.memoryEnabled !== false ? memories : undefined;
+
+        const result = await runCustomResearch({
+          query: promptText,
+          academicFocus: academicDeepResearch,
+          attachments: promptAttachments,
+          settings,
+          engine: deepResearchEngine,
+          outputStyle: customResearchStyle,
+          customSystemPrompt: resolvedSpace?.customInstructions,
+          memories: activeMemories,
+          spaceFiles: activeSpaceFiles,
+          useServerProxy: useServerGeminiProxy,
+          useServerTavilyProxy,
+          signal: controller.signal,
+          onProgress: (progress) => {
+            updateAssistantMessage(convId, botMsgId, (m) => ({
+              ...m,
+              researchProgress: progress,
+              citations: progress.discoveredSources,
+            }));
+          },
+          onDraftChunk: (markdownSoFar) => {
+            updateAssistantMessage(convId, botMsgId, (m) => ({
+              ...m,
+              content: markdownSoFar,
+            }));
+          },
+        });
+
+        updateAssistantMessage(convId, botMsgId, (m) => ({
+          ...m,
+          isStreaming: false,
+          statusText: undefined,
+          content: result.markdown,
+          citations: result.citations,
+          customArtifact: result.artifact,
+        }));
+
+        fireAutoTitle(result.artifact.title || result.markdown);
+        setActiveCustomArtifact(result.artifact);
       } else {
         const contents = buildConversationContents(
           baseHistory,
@@ -1330,7 +1444,9 @@ export function App() {
   };
 
   const activityState = isBusy
-    ? mode === 'deep-research'
+    ? mode === 'deep-research' ||
+      mode === 'custom-research' ||
+      mode === 'interactive-present'
       ? 'researching'
       : 'streaming'
     : 'idle';
@@ -1455,6 +1571,9 @@ export function App() {
                       setStudioReport(report);
                       setStudioFormat(fmt);
                     }}
+                    onOpenCustomArtifact={(artifact) =>
+                      setActiveCustomArtifact(artifact)
+                    }
                     onRegenerate={
                       msg.role === 'assistant' && !msg.isStreaming
                         ? () => handleRegenerate(idx)
@@ -1522,6 +1641,14 @@ export function App() {
           onDeepResearchEngineChange={setDeepResearchEngine}
           reportFormatChoice={reportFormatChoice}
           onReportFormatChoiceChange={setReportFormatChoice}
+          interactivePresentStyle={interactivePresentStyle}
+          onInteractivePresentStyleChange={setInteractivePresentStyle}
+          interactivePresentQuizzes={interactivePresentQuizzes}
+          onToggleInteractivePresentQuizzes={() =>
+            setInteractivePresentQuizzes((v) => !v)
+          }
+          customResearchStyle={customResearchStyle}
+          onCustomResearchStyleChange={setCustomResearchStyle}
           imageModel={imageModel}
           onImageModelChange={setImageModel}
           imageAspectRatio={imageAspectRatio}
@@ -1619,6 +1746,11 @@ export function App() {
         initialFormat={studioFormat}
         initialTheme={settings.defaultReportTheme}
         onClose={() => setStudioReport(null)}
+      />
+
+      <CustomArtifactModal
+        artifact={activeCustomArtifact}
+        onClose={() => setActiveCustomArtifact(null)}
       />
 
       <VisualLightboxModal

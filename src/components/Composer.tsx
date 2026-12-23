@@ -3,13 +3,16 @@ import {
   AlertCircle,
   ArrowUp,
   Bookmark,
+  Compass,
   GraduationCap,
+  HelpCircle,
   Image as ImageIcon,
   MessageSquare,
   Mic,
   MicOff,
   Paperclip,
   Plus,
+  Presentation,
   Sparkles,
   Square,
   Wand2,
@@ -18,9 +21,11 @@ import {
 import {
   Attachment,
   ChatMode,
+  CustomResearchStyle,
   DeepResearchEngine,
   ImageAspectRatio,
   ImageModelId,
+  InteractivePresentStyle,
   ReportFormatChoice,
   ThinkingLevel,
 } from '../types/aurora';
@@ -54,6 +59,12 @@ interface ComposerProps {
   onDeepResearchEngineChange: (engine: DeepResearchEngine) => void;
   reportFormatChoice: ReportFormatChoice;
   onReportFormatChoiceChange: (choice: ReportFormatChoice) => void;
+  interactivePresentStyle: InteractivePresentStyle;
+  onInteractivePresentStyleChange: (style: InteractivePresentStyle) => void;
+  interactivePresentQuizzes: boolean;
+  onToggleInteractivePresentQuizzes: () => void;
+  customResearchStyle: CustomResearchStyle;
+  onCustomResearchStyleChange: (style: CustomResearchStyle) => void;
   imageModel: ImageModelId;
   onImageModelChange: (model: ImageModelId) => void;
   imageAspectRatio: ImageAspectRatio;
@@ -88,6 +99,12 @@ export const Composer: React.FC<ComposerProps> = ({
   onDeepResearchEngineChange,
   reportFormatChoice,
   onReportFormatChoiceChange,
+  interactivePresentStyle,
+  onInteractivePresentStyleChange,
+  interactivePresentQuizzes,
+  onToggleInteractivePresentQuizzes,
+  customResearchStyle,
+  onCustomResearchStyleChange,
   imageModel,
   onImageModelChange,
   imageAspectRatio,
@@ -209,9 +226,13 @@ export const Composer: React.FC<ComposerProps> = ({
         className={`composer-dock ${
           mode === 'deep-research'
             ? 'research-active'
-            : mode === 'image'
-              ? 'image-active'
-              : ''
+            : mode === 'custom-research'
+              ? 'custom-research-active'
+              : mode === 'interactive-present'
+                ? 'present-active'
+                : mode === 'image'
+                  ? 'image-active'
+                  : ''
         }`}
       >
         {activeNotice && (
@@ -279,7 +300,9 @@ export const Composer: React.FC<ComposerProps> = ({
             size="sm"
             state={
               isBusy
-                ? mode === 'deep-research'
+                ? mode === 'deep-research' ||
+                  mode === 'custom-research' ||
+                  mode === 'interactive-present'
                   ? 'researching'
                   : 'thinking'
                 : 'idle'
@@ -292,13 +315,17 @@ export const Composer: React.FC<ComposerProps> = ({
             placeholder={
               mode === 'deep-research'
                 ? 'Describe a topic for Deep Research (charts, report & slides)...'
-                : mode === 'academic'
-                  ? 'Ask an academic or peer-reviewed research question...'
-                  : mode === 'image'
-                    ? canEditLastImage && editLastImage && attachments.length === 0
-                      ? 'Describe how to edit the last image...'
-                      : 'Describe an image to generate, or attach an image to edit...'
-                    : 'Ask anything (or request charts, flowcharts & images)...'
+                : mode === 'custom-research'
+                  ? 'Describe custom research & desired interactive report format (files supported)...'
+                  : mode === 'interactive-present'
+                    ? 'Describe a topic or attach files to build a custom interactive HTML presentation...'
+                    : mode === 'academic'
+                      ? 'Ask an academic or peer-reviewed research question...'
+                      : mode === 'image'
+                        ? canEditLastImage && editLastImage && attachments.length === 0
+                          ? 'Describe how to edit the last image...'
+                          : 'Describe an image to generate, or attach an image to edit...'
+                        : 'Ask anything (or request charts, flowcharts & images)...'
             }
             value={value}
             onChange={(e) => onChange(e.target.value)}
@@ -370,6 +397,30 @@ export const Composer: React.FC<ComposerProps> = ({
               <button
                 type="button"
                 role="tab"
+                aria-selected={mode === 'custom-research'}
+                className={`mode-pill ${mode === 'custom-research' ? 'active custom-research' : ''}`}
+                onClick={() => onModeChange('custom-research')}
+                disabled={isBusy}
+                title="Freeflow Deep Research that adapts the HTML output format to your request"
+              >
+                <Compass size={12} />
+                <span>CustomResearch</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === 'interactive-present'}
+                className={`mode-pill ${mode === 'interactive-present' ? 'active present' : ''}`}
+                onClick={() => onModeChange('interactive-present')}
+                disabled={isBusy}
+                title="Create custom interactive HTML presentations or courses (supports file inputs)"
+              >
+                <Presentation size={12} />
+                <span>InteractivePresent</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
                 aria-selected={mode === 'image'}
                 className={`mode-pill ${mode === 'image' ? 'active image' : ''}`}
                 onClick={() => onModeChange('image')}
@@ -427,6 +478,76 @@ export const Composer: React.FC<ComposerProps> = ({
                   </button>
                 )}
               </>
+            ) : mode === 'interactive-present' ? (
+              <>
+                <select
+                  className="composer-select"
+                  value={interactivePresentStyle}
+                  onChange={(e) =>
+                    onInteractivePresentStyleChange(
+                      e.target.value as InteractivePresentStyle
+                    )
+                  }
+                  title="Choose interactive presentation paradigm"
+                  disabled={isBusy}
+                >
+                  <option value="auto">Style: Auto (Dynamic)</option>
+                  <option value="slides">Style: Slide Deck</option>
+                  <option value="course">Style: Interactive Course</option>
+                </select>
+
+                <button
+                  type="button"
+                  className={`mode-pill composer-toggle-pill ${interactivePresentQuizzes ? 'active present' : ''}`}
+                  onClick={onToggleInteractivePresentQuizzes}
+                  title="Include interactive quizzes, flashcards, and self-checks"
+                  disabled={isBusy}
+                >
+                  <HelpCircle size={12} />
+                  <span>Quizzes</span>
+                </button>
+              </>
+            ) : mode === 'custom-research' ? (
+              <>
+                <select
+                  className="composer-select"
+                  value={deepResearchEngine}
+                  onChange={(e) =>
+                    onDeepResearchEngineChange(e.target.value as DeepResearchEngine)
+                  }
+                  title="Choose research execution engine"
+                  disabled={isBusy}
+                >
+                  <option value="hydrogen-fast">Engine: Fast Parallel (~45s)</option>
+                  <option value="gemini-agent">Engine: AuroraAI Agent (up to 45m)</option>
+                </select>
+
+                <select
+                  className="composer-select"
+                  value={customResearchStyle}
+                  onChange={(e) =>
+                    onCustomResearchStyleChange(e.target.value as CustomResearchStyle)
+                  }
+                  title="Preferred adaptive HTML output style"
+                  disabled={isBusy}
+                >
+                  <option value="auto">Output: Auto (Adapt to Prompt)</option>
+                  <option value="interactive-app">Output: Interactive App / Q&amp;A</option>
+                  <option value="editorial-dossier">Output: Editorial Dossier</option>
+                  <option value="visual-briefing">Output: Visual Briefing</option>
+                </select>
+
+                <button
+                  type="button"
+                  className={`mode-pill composer-toggle-pill ${academicDeepResearch ? 'active' : ''}`}
+                  onClick={onToggleAcademicDeepResearch}
+                  title="Prioritize 16+ academic databases during CustomResearch"
+                  disabled={isBusy}
+                >
+                  <GraduationCap size={12} />
+                  <span>Scholar Focus</span>
+                </button>
+              </>
             ) : mode !== 'deep-research' ? (
               <select
                 className="composer-select"
@@ -453,7 +574,7 @@ export const Composer: React.FC<ComposerProps> = ({
                   disabled={isBusy}
                 >
                   <option value="hydrogen-fast">Engine: Fast Parallel (~45s)</option>
-                  <option value="gemini-agent">Engine: AuroraAI Agent (2–6m)</option>
+                  <option value="gemini-agent">Engine: AuroraAI Agent (up to 45m)</option>
                 </select>
 
                 <select

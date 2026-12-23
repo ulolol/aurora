@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Compass,
   Download,
   GraduationCap,
   Image as ImageIcon,
@@ -11,6 +12,7 @@ import {
   PanelLeft,
   Pin,
   Plus,
+  Presentation,
   Search,
   Settings,
   Sparkles,
@@ -120,6 +122,18 @@ const MODE_OPTIONS: Array<{
     label: 'Deep Research Mode',
     subtitle: 'Multi-step research with interactive deck & PDF export',
     keywords: ['report', 'slides', 'pdf', 'deep'],
+  },
+  {
+    id: 'custom-research',
+    label: 'CustomResearch Mode',
+    subtitle: 'Freeflow research adapting the HTML deliverable to your request',
+    keywords: ['custom', 'dynamic', 'freeflow', 'dossier', 'q&a', 'workbench', 'report'],
+  },
+  {
+    id: 'interactive-present',
+    label: 'InteractivePresent Mode',
+    subtitle: 'Create custom interactive HTML presentations & courses',
+    keywords: ['present', 'presentation', 'slides', 'deck', 'course', 'quiz', 'html'],
   },
   {
     id: 'image',
@@ -267,6 +281,10 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
           <GraduationCap size={14} />
         ) : opt.id === 'deep-research' ? (
           <Sparkles size={14} />
+        ) : opt.id === 'custom-research' ? (
+          <Compass size={14} />
+        ) : opt.id === 'interactive-present' ? (
+          <Presentation size={14} />
         ) : opt.id === 'image' ? (
           <ImageIcon size={14} />
         ) : (

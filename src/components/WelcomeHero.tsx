@@ -2,10 +2,12 @@ import React from 'react';
 import {
   BarChart3,
   Code2,
+  Compass,
   FileText,
   GitBranch,
   GraduationCap,
   Image as ImageIcon,
+  Presentation,
   Sparkles,
 } from 'lucide-react';
 import { ChatMode } from '../types/aurora';
@@ -125,6 +127,37 @@ export const WelcomeHero: React.FC<WelcomeHeroProps> = ({ onSelectPreset }) => {
       </div>
 
       <div className="welcome-visual-chips">
+        <button
+          type="button"
+          className="visual-quick-chip"
+          onClick={() =>
+            onSelectPreset({
+              mode: 'interactive-present',
+              prompt:
+                'Turn the attached document into an interactive HTML presentation with crisp visual diagrams, speaker notes, and an interactive quiz checkpoint.',
+              triggerAttach: true,
+            })
+          }
+        >
+          <Presentation size={14} style={{ color: 'var(--accent-amber)' }} />
+          <span>InteractivePresent</span>
+        </button>
+
+        <button
+          type="button"
+          className="visual-quick-chip"
+          onClick={() =>
+            onSelectPreset({
+              mode: 'custom-research',
+              prompt:
+                'Research this topic and build a bespoke interactive HTML workbench tailored to the question (comparison matrix, filterable insights, and verified citations):',
+            })
+          }
+        >
+          <Compass size={14} style={{ color: 'var(--accent-emerald)' }} />
+          <span>CustomResearch</span>
+        </button>
+
         <button
           type="button"
           className="visual-quick-chip"

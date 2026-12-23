@@ -15,18 +15,31 @@ import {
   Paperclip,
   Pencil,
   Presentation,
+  Printer,
   RefreshCw,
   Sparkles,
   Square,
 } from 'lucide-react';
-import { ChatMessage, ReportFormat, ReportTheme, ResearchReportData } from '../types/aurora';
+import {
+  ChatMessage,
+  CustomHtmlArtifact,
+  ReportFormat,
+  ReportTheme,
+  ResearchReportData,
+} from '../types/aurora';
 import { formatBytes } from '../lib/storage';
 import { formatTokenCount, formatTokenTooltip } from '../lib/commands';
 import { summarizeMemorySnippet } from '../lib/spaces';
-import { downloadTextFile, safeHttpUrl, slugifyFilename } from '../lib/generators/shared';
+import {
+  downloadTextFile,
+  openHtmlInNewTab,
+  safeHttpUrl,
+  slugifyFilename,
+} from '../lib/generators/shared';
 import { buildSlideDeckHtml } from '../lib/generators/slideDeckGenerator';
 import { buildInteractiveReportHtml } from '../lib/generators/interactiveReportGenerator';
 import { downloadPdfReport } from '../lib/generators/pdfReportGenerator';
+import { openCustomArtifactPrintWindow } from './CustomArtifactModal';
 import { parseReplySegments } from '../lib/replySegments';
 import { CodeBlockEntry, renderMarkdown } from '../lib/markdown';
 import { EmbeddedImageBlock } from './EmbeddedImageBlock';
@@ -49,6 +62,7 @@ interface MessageItemProps {
   defaultTheme: ReportTheme;
   isBusy?: boolean;
   onOpenArtifact: (report: ResearchReportData, format: ReportFormat) => void;
+  onOpenCustomArtifact?: (artifact: CustomHtmlArtifact) => void;
   onRegenerate?: () => void;
   onEditUserMessage?: (nextContent: string) => void;
   onRemember?: (text: string) => void;
@@ -63,6 +77,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
   defaultTheme,
   isBusy = false,
   onOpenArtifact,
+  onOpenCustomArtifact,
   onRegenerate,
   onEditUserMessage,
   onRemember,
@@ -425,6 +440,12 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             {message.mode === 'deep-research' && (
               <span style={{ color: 'var(--accent-coral)', fontWeight: 600 }}>Deep Research</span>
             )}
+            {message.mode === 'custom-research' && (
+              <span style={{ color: 'var(--accent-emerald)', fontWeight: 600 }}>CustomResearch</span>
+            )}
+            {message.mode === 'interactive-present' && (
+              <span style={{ color: 'var(--accent-amber)', fontWeight: 600 }}>InteractivePresent</span>
+            )}
             {message.mode === 'academic' && (
               <span style={{ color: 'var(--accent-cyan)', fontWeight: 600 }}>Academic</span>
             )}
@@ -476,10 +497,24 @@ export const MessageItem: React.FC<MessageItemProps> = ({
     }
   };
 
+  const phaseBadgeLabel =
+    progress?.phase === 'planning'
+      ? 'Planning'
+      : progress?.phase === 'synthesizing'
+        ? 'Synthesizing'
+        : progress?.phase === 'structuring'
+          ? 'Structuring'
+          : 'Investigating';
+
   const sourceCountLabel =
-    progress && progress.engine === 'interactions' && progress.discoveredSources.length === 0
-      ? 'Browsing web...'
+    progress && progress.discoveredSources.length === 0
+      ? phaseBadgeLabel
       : `${progress?.discoveredSources.length ?? 0} sources`;
+
+  const formattedElapsed =
+    liveElapsedSec < 60
+      ? `${liveElapsedSec}s elapsed`
+      : `${Math.floor(liveElapsedSec / 60)}m ${liveElapsedSec % 60}s elapsed`;
 
   return (
     <div ref={rowRef} className="message-row assistant">
@@ -494,12 +529,18 @@ export const MessageItem: React.FC<MessageItemProps> = ({
                   <Sparkles size={18} />
                 </span>
                 <div>
-                  <div className="research-card-title">Aurora Deep Research</div>
+                  <div className="research-card-title">
+                    {message.mode === 'interactive-present'
+                      ? 'Aurora InteractivePresent'
+                      : message.mode === 'custom-research'
+                        ? 'Aurora CustomResearch'
+                        : 'Aurora Deep Research'}
+                  </div>
                   <div className="research-card-sub">
                     {progress.engine === 'interactions'
                       ? 'AuroraAI Research Agent'
                       : 'AuroraAI Parallel Research'}{' '}
-                    • {liveElapsedSec}s elapsed
+                    • {formattedElapsed}
                   </div>
                 </div>
               </div>
@@ -812,6 +853,86 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               </div>
             )}
 
+            {message.customArtifact && (
+              <div className="artifact-card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
+                  <div>
+                    <div className="artifact-eyebrow">
+                      {message.customArtifact.kind === 'interactive-present'
+                        ? 'Interactive Presentation Ready'
+                        : 'Custom Research Artifact Ready'}
+                    </div>
+                    <div className="artifact-title">
+                      {message.customArtifact.title}
+                    </div>
+                    <div className="artifact-meta">
+                      {message.customArtifact.formatLabel} • {message.customArtifact.themeName}
+                      {message.customArtifact.sources.length > 0
+                        ? ` • ${message.customArtifact.sources.length} sources`
+                        : ''}
+                      {message.customArtifact.attachedFileNames &&
+                      message.customArtifact.attachedFileNames.length > 0
+                        ? ` • ${message.customArtifact.attachedFileNames.length} file${message.customArtifact.attachedFileNames.length === 1 ? '' : 's'}`
+                        : ''}
+                      {typeof message.customArtifact.auditScore === 'number'
+                        ? ` • Quality ${message.customArtifact.auditScore}/100`
+                        : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    onClick={() => onOpenCustomArtifact?.(message.customArtifact!)}
+                  >
+                    <ExternalLink size={14} />
+                    <span>Open Viewer</span>
+                  </button>
+                </div>
+
+                <div className="artifact-quick-row">
+                  <span className="artifact-dl-label">Actions:</span>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => {
+                        const ca = message.customArtifact!;
+                        const suffix =
+                          ca.kind === 'interactive-present'
+                            ? 'presentation'
+                            : 'custom-research';
+                        downloadTextFile(
+                          `${slugifyFilename(ca.title)}-${suffix}.html`,
+                          ca.html
+                        );
+                      }}
+                    >
+                      <Download size={13} />
+                      <span>Download .html</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() =>
+                        openCustomArtifactPrintWindow(message.customArtifact!.html)
+                      }
+                    >
+                      <Printer size={13} />
+                      <span>Print PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost"
+                      onClick={() => openHtmlInNewTab(message.customArtifact!.html)}
+                    >
+                      <ExternalLink size={13} />
+                      <span>New Tab</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {message.citations && message.citations.length > 0 && (
               <div className="citations-strip">
                 {message.citations.slice(0, 8).map((c, idx) => (
@@ -848,7 +969,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
               {copied ? <Check size={12} /> : <Copy size={12} />}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
-            {onRemember && (message.content.trim().length > 0 || message.reportData?.title) && (
+            {onRemember &&
+              (message.content.trim().length > 0 ||
+                message.reportData?.title ||
+                message.customArtifact?.title) && (
               <button
                 type="button"
                 className="msg-action-btn"
